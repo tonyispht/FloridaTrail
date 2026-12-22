@@ -1932,7 +1932,7 @@ async function boot() {
   lakes = makeLakes({ scene, D, groundH }); bridges = makeBridges({ scene, getS: () => S.s });
   creeks = makeCreeks({ scene, D, groundH, world, getS: () => S.s, getDir: () => dir(), points: trail.points.filter((e) => e.kind === 'water' && e.src === 'stream'), falls: D.META.vistas.filter(([, n]) => /falls|cascade/i.test(n || '')), dotTex: T.dot });
   await lp(90, 'Waking the wildlife…'); BEAST.warmBeasts(S.dog?.kind, DOGS[S.dog?.kind]);
-  SURF.at = (x, z) => { const w = waterAt(x, z); return { depth: w.depth, y: w.y + (w.depth > 0 && water ? water.height(x, z) : 0) }; };
+  SURF.at = (x, z) => { const w = waterAt(x, z); return { depth: w.depth, y: w.y + (w.depth > 0 && water ? clamp(water.height(x, z), -0.05, 0.05) : 0) }; };      // small waves only, so nothing climbs its own bow wave
   water = makeWater({ scene, waterAt, trunks: (x, z, r) => world.trunksIn(x, z, r), level: cfg.quality }); $('jumpBtn').onclick = () => { audio.start(); hop(); };
   wildlife = makeWildlife({ scene, camera, groundH }); fauna = makeFauna({ scene, camera, groundH });
   smallWild = makeSmallWild({ scene, camera, world, creeks, drawnH, audio, path: (a) => { const s = S.s + a * dir(); if (s < 5 || s > D.TOTAL_M - 5) return null; const q = D.pathPos(s, {}), b = D.pathPos(s + 2 * dir(), {}), l = Math.hypot(b.x - q.x, b.z - q.z) || 1; return { x: q.x, z: q.z, fx: (b.x - q.x) / l, fz: (b.z - q.z) / l }; }, plop: (x, z, d) => audio.animal('aplop', 1, 0.6 * Math.min(1, 6 / (4 + d)), 0, 0),
