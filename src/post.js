@@ -84,11 +84,11 @@ export class Post {
           if(q.z > -0.15 || uv.x<0.0 || uv.x>1.0 || uv.y<0.0 || uv.y>1.0) break;
           float z = -viewPos(uv).z, over = -q.z - z;
           if(over > 0.05 && over < 0.4 + s*0.3 && texture2D(tDepth,uv).x < 0.99999){
-            float a = s/1.115, b = s;                  // home in on the hit so reflections stay crisp
+            float a = s/1.155, b = s;                  // home in on the hit so reflections stay crisp
             for(int j=0;j<4;j++){ float m=(a+b)*0.5; vec3 h=P+R*m; vec4 hc=proj*vec4(h,1.0); vec2 huv=hc.xy/hc.w*0.5+0.5; if(-h.z > -viewPos(huv).z){ b=m; uv=huv; } else a=m; }
             return mix(base, texture2D(t,uv).rgb, k);
           }
-          last = uv; s *= 1.115;
+          last = uv; s *= 1.155;
         }
         if(last.x >= 0.0 && texture2D(tDepth,last).x > 0.99999) return mix(base, texture2D(t,last).rgb, k*0.6);
         return base;

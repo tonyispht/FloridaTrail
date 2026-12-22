@@ -1,6 +1,7 @@
 // Florida: terrain from real elevation, plants and standing water from the real habitat map, three levels of detail and distant tree pictures.
 import * as THREE from 'three';
 import * as D from './data.js';
+import { pondAt } from './ponds.js';
 import { ATM } from './sky.js';
 import { makeMaterials, bakeTrees, impostorMaterial, uHole, uHoleB, uGndR, uImp, uOpen, uNorth, VIEWS } from './materials.js';
 export { uHoleB, uOpen };
@@ -87,7 +88,8 @@ export function groundH(x, z, info) {
     if (dikeAt(mi, kind)) base -= 5.2 * smooth(4.5, 27, d); else if (kind === 5) base -= 2.7 * smooth(3.4, 12, d);      // a levee stands above the country it holds back
   }
   const ns = n ? n.s : -1;      // (kept: a pad's shape may call nearest() too, which reuses the same object)
-  const over = brg && brg[2] !== 'board', K = D.shoreAt(lat, lon, WETD); let sd = K.sd, wl = K.wl, dv = K.v * flood.k;
+  const over = brg && brg[2] !== 'board', K = D.shoreAt(lat, lon, WETD); let sd = K.sd, wl = K.wl, dv = K.v * flood.k; const pq = pondAt(lat, lon);
+  if (pq) { if (pq.sd < 60 || sd > -10) { sd = pq.sd; if (pq.wl === pq.wl) wl = pq.wl; } if (!pq.wood) dv = 0; }       // the true outlines of Ocala's ponds take over from the coarse map
   // the made width beside the hiker: a road lies to the right of the shoulder you walk
   const hw = kind === 0 || kind === 6 ? 0.6 : kind === 2 ? (side > 0 ? 9.6 : 2.4) : kind === 5 ? 3 : kind === 1 ? 2.6 : 2.2;
   if (n && !over) {
@@ -104,8 +106,8 @@ export function groundH(x, z, info) {
   } else h = base + rough;
   if (sd < 34 && wl === wl) {                                                 // lakes, rivers, canals and the Gulf
     const sea = sandy(mi);
-    if (sd < 0) { h = wl - Math.min(3.4, 0.1 - sd * (sea ? 0.05 : 0.15)); w = wl; }
-    else { h = lerp(wl - 0.1, Math.max(h, wl + 0.12), smooth(0, sea ? 30 : 16, sd)); w = lerp(wl, Math.max(w, wl - 1.5), smooth(4, 32, sd)); }
+    if (sd < 0) { h = pq && pq.wl === pq.wl ? wl - 0.1 - 2.9 * (1 - Math.exp(sd * 0.055)) : wl - Math.min(3.4, 0.1 - sd * (sea ? 0.05 : 0.15)); w = wl; }
+    else { h = lerp(wl - 0.1, Math.max(h, wl + 0.12), smooth(0, sea || pq?.river ? 32 : 16, sd)); w = lerp(wl, Math.max(w, wl - 1.5), smooth(4, 32, sd)); }
   }
   if (n) {
     if (over) { if (!meshing && d < (brg[2] === 'road' ? (side > 0 ? 9.6 : 2.2) : 1.5)) { h = ny + 0.04; w = -99; } }
@@ -123,17 +125,17 @@ export function groundH(x, z, info) {
     const q = Math.hypot(x - p.x, z - p.z);
     if (q < p.r + 7) h = lerp(p.y, h, smooth(p.r, p.r + 7, q));
   }
-  if (info) { info.d = d; info.side = side; info.s = ns; info.y = ny; info.w = w; info.k = over ? 0 : kind; info.sd = sd; info.dv = dv; info.b = brg; }
+  if (info) { info.d = d; info.side = side; info.s = ns; info.y = ny; info.w = w; info.k = over ? 0 : kind; info.sd = sd; info.dv = dv; info.b = brg; info.sand = pq ? pq.sand : 0; info.clr = pq ? pq.clear : 0; info.riv = !!pq?.river; info.pond = pq && pq.sd < 40 && !pq.river ? (pq.hid ? 2 : 1) : 0; }
   return h;
 }
 const WI = {};
 export function waterAt(x, z) { const h = groundH(x, z, WI); return { depth: Math.max(0, WI.w - h), y: WI.w, sd: WI.sd }; }      // standing water at a point: its depth and level
 // habitat at a point, with the map's 33 m squares broken up into natural edges
-export function habXZ(x, z) { return D.habAt(D.latOf(z + (noise2(x * 0.05 + 3, z * 0.05) - 0.5) * 34), D.lonOf(x + (noise2(x * 0.05, z * 0.05 + 7) - 0.5) * 34)) || H.flatwoods; }
+export function habXZ(x, z) { const f = D.habFine(D.latOf(z), D.lonOf(x)); if (f > 18) return f; const h = D.habFine(D.latOf(z + (noise2(x * 0.05 + 3, z * 0.05) - 0.5) * 34), D.lonOf(x + (noise2(x * 0.05, z * 0.05 + 7) - 0.5) * 34)) || H.flatwoods; return h > 18 ? H.scrub : h; }
 
 /* ---------- vertex colouring shared by distant terrain ---------- */
 const COL = new THREE.Color();
-const FARC = {}; for (const [n, c] of Object.entries({ cypress: [0.075, 0.095, 0.045, 1], swamp: [0.04, 0.085, 0.025, 1], marsh: [0.17, 0.155, 0.06, 0.05], wetprairie: [0.13, 0.14, 0.05, 0.05], wetflat: [0.065, 0.105, 0.035, 0.7], flatwoods: [0.055, 0.1, 0.035, 0.75], dryprairie: [0.15, 0.145, 0.055, 0.08], sandhill: [0.085, 0.115, 0.045, 0.6], scrub: [0.06, 0.095, 0.045, 0.8], hammock: [0.032, 0.085, 0.02, 1], dune: [0.5, 0.48, 0.42, 0], saltmarsh: [0.16, 0.13, 0.055, 0], water: [0.02, 0.045, 0.05, -2], pasture: [0.11, 0.155, 0.045, 0.05], urban: [0.09, 0.115, 0.055, 0.5], plantation: [0.045, 0.09, 0.032, 0.95], shrubwet: [0.06, 0.095, 0.035, 0.7], mangrove: [0.035, 0.085, 0.025, 0.8] })) FARC[H[n]] = c;
+const FARC = {}; for (const [n, c] of Object.entries({ cypress: [0.075, 0.095, 0.045, 1], swamp: [0.04, 0.085, 0.025, 1], marsh: [0.17, 0.155, 0.06, 0.05], wetprairie: [0.13, 0.14, 0.05, 0.05], wetflat: [0.065, 0.105, 0.035, 0.7], flatwoods: [0.055, 0.1, 0.035, 0.75], dryprairie: [0.15, 0.145, 0.055, 0.08], sandhill: [0.085, 0.115, 0.045, 0.6], scrub: [0.06, 0.095, 0.045, 0.8], hammock: [0.032, 0.085, 0.02, 1], dune: [0.5, 0.48, 0.42, 0], saltmarsh: [0.16, 0.13, 0.055, 0], water: [0.02, 0.045, 0.05, -2], pasture: [0.11, 0.155, 0.045, 0.05], urban: [0.09, 0.115, 0.055, 0.5], plantation: [0.045, 0.09, 0.032, 0.95], shrubwet: [0.06, 0.095, 0.035, 0.7], mangrove: [0.035, 0.085, 0.025, 0.8], pondgrass: [0.21, 0.165, 0.08, 0.02], shallows: [0.05, 0.065, 0.045, -1] })) FARC[H[n]] = c;
 function farColor(out, x, z, sea) {
   const h = habXZ(x, z), c = FARC[h] || FARC[H.flatwoods], v = 0.8 + noise2(x * 0.0021, z * 0.0021) * 0.25 + noise2(x * 0.009, z * 0.009) * 0.2;
   if (c[3] < -1) { sea ? out.setRGB(0.012, 0.13, 0.15) : out.setRGB(0.018, 0.036, 0.04); return { c: out, f: -2, h }; }
@@ -190,16 +192,21 @@ function flora(h, g) {
     case H.flatwoods: return { t: [[g === 3 ? 'longleaf' : 'slashpine', 0.105], ['longleaf', g === 3 ? 0.03 : 0.035], ['sabal', 0.022 * S], ['oak', 0.012]], s: [['palmetto', g === 3 ? 0.34 : 0.5], ['myrtle', 0.05], ['scruboak', 0.03]], c: [['wiregrass', 0.4], ['fern', 0.05], ['grassstage', 0.012]], w: 0 };
     case H.dryprairie: return { t: [['sabal', 0.004], ['slashpine', 0.002]], s: [['palmetto', 0.26], ['myrtle', 0.02]], c: [['wiregrass', 0.52], ['meadow', 0.16], ['drygrass', 0.06]], w: 0 };
     case H.sandhill: return { t: [['longleaf', 0.085], ['turkeyoak', 0.12], ['oak', 0.015]], s: [['palmetto', 0.04], ['scruboak', 0.05]], c: [['wiregrass', 0.44], ['grassstage', 0.035], ['drygrass', 0.03]], w: 0 };
-    case H.scrub: return { t: [['sandpine', 0.2], ['turkeyoak', 0.03]], s: [['scruboak', 0.4], ['palmetto', 0.17], ['myrtle', 0.05]], c: [['wiregrass', 0.09], ['drygrass', 0.03]], w: 0 };
+    case H.scrub: return { t: [['sandpine', 0.2], ['turkeyoak', 0.03]], s: [['scruboak', 0.5], ['palmetto', 0.2], ['myrtle', 0.05]], c: [['wiregrass', 0.09], ['drygrass', 0.03]], w: 0 };
     case H.hammock: return { t: [['liveoak', south ? 0.12 : 0.14], ['sabal', south ? 0.3 : 0.16 * S], ['oak', 0.09], ['magnolia', south ? 0.05 : 0.12], ['maple', 0.02]], s: [['youngsabal', 0.13 * S], ['palmetto', 0.2], ['bay', 0.08], ['liana', 0.05], ['azalea', g > 1 ? 0.025 : 0], ['myrtle', 0.04]], c: [['fern', 0.36], ['herb', 0.12], ['evfern', 0.05], ['grass', 0.1]], w: 0 };
     case H.dune: return { t: [], s: [['scruboak', 0.05], ['myrtle', 0.012]], c: [['seaoats', 0.3], ['drygrass', 0.05]], w: 0 };
     case H.pasture: return { t: [['sabal', 0.007 * S], ['liveoak', 0.004]], s: [['palmetto', 0.006]], c: [['meadow', 0.24], ['grass', 0.5]], w: 0 };
     case H.urban: return { t: [['liveoak', 0.028], ['sabal', 0.03 * S], ['slashpine', 0.03], ['oak', 0.02]], s: [['palmetto', 0.03], ['myrtle', 0.03]], c: [['grass', 0.5], ['herb', 0.03]], w: 0 };
     case H.plantation: return { t: [['slashpine', 0.5]], rows: true, s: [['palmetto', 0.12], ['myrtle', 0.05]], c: [['wiregrass', 0.18], ['fern', 0.06], ['drygrass', 0.05]], w: 0 };
+    case H.pondgrass: return { t: [['longleaf', 0.006], ['sandpine', 0.003]], s: [['myrtle', 0.004]], c: [['drygrass', 0.34], ['wiregrass', 0.4], ['meadow', 0.2]], w: 0 };      // the gold ring round an Ocala pond
+    case H.shallows: return { t: [], s: [], c: [], w: 0 };
     default: return { t: [], s: [], c: [['cattail', 0.1]], w: 1 };
   }
 }
-const SANDY = { [H.dune]: 1, [H.scrub]: 0.95, [H.sandhill]: 0.62, [H.flatwoods]: 0.16, [H.dryprairie]: 0.2, [H.urban]: 0.12, [H.plantation]: 0.08 }, STRAW = { [H.marsh]: 1, [H.wetprairie]: 0.9, [H.dryprairie]: 0.7, [H.saltmarsh]: 1, [H.wetflat]: 0.4 }, GREEN = { [H.pasture]: 0.9, [H.urban]: 0.75, [H.hammock]: 0.08 }, MOSSY = { [H.swamp]: 0.5, [H.cypress]: 0.4, [H.hammock]: 0.34, [H.shrubwet]: 0.35 }, PINY = new Set([H.flatwoods, H.wetflat, H.sandhill, H.plantation, H.scrub]);
+const SANDY = { [H.dune]: 1, [H.scrub]: 0.95, [H.sandhill]: 0.62, [H.flatwoods]: 0.16, [H.dryprairie]: 0.2, [H.urban]: 0.12, [H.plantation]: 0.08, [H.pondgrass]: 0.22 }, STRAW = { [H.pondgrass]: 1,  [H.marsh]: 1, [H.wetprairie]: 0.9, [H.dryprairie]: 0.7, [H.saltmarsh]: 1, [H.wetflat]: 0.4 }, GREEN = { [H.pasture]: 0.9, [H.urban]: 0.75, [H.hammock]: 0.08 }, MOSSY = { [H.swamp]: 0.5, [H.cypress]: 0.4, [H.hammock]: 0.34, [H.shrubwet]: 0.35 }, PINY = new Set([H.flatwoods, H.wetflat, H.sandhill, H.plantation, H.scrub]);
+// places where the real trail stands on an open bank: [mile, name, from, to] in compass degrees; the trees between you and the water are left out
+const OVERLOOKS = [[432.44, '', 220, 330], [432.52, '', 225, 320], [616.8, '', 240, 325, 48], [616.83, '', 240, 330, 48], [616.86, '', 240, 330, 48], [616.89, '', 240, 335, 48], [616.95, '', 250, 345, 45], [617.02, '', 260, 355, 40], [616.92, '', 245, 340, 46], [616.98, '', 255, 350, 44], [617.05, '', 265, 10, 38], [627.19, '', 95, 190, 55], [655.42, '', 120, 230, 50], [671.3, '', 120, 230, 60], [676.4, '', 200, 330, 50], [740.46, '', 240, 350, 45], [776.44, '', 200, 330, 45]];
+const SHRUBBY = { [H.scrub]: 0.85, [H.shrubwet]: 0.8, [H.swamp]: 0.3, [H.hammock]: 0.35, [H.flatwoods]: 0.18, [H.sandhill]: 0.12 };
 const SHADY = { [H.swamp]: 0.16, [H.cypress]: 0.42, [H.hammock]: 0.16, [H.shrubwet]: 0.4, [H.wetflat]: 0.5, [H.flatwoods]: 0.5, [H.plantation]: 0.35, [H.mangrove]: 0.3, [H.scrub]: 0.6 };
 const springs = (mi) => (sandy(mi) || mi > 1083 ? 1 : Math.abs(mi - 442.1) < 0.8 || Math.abs(mi - 424.3) < 0.6 ? 0.85 : mi > 912 && mi < 925 ? 0.55 : Math.abs(mi - 781.3) < 0.4 ? 0.5 : 0);
 const CC = new THREE.PerspectiveCamera(), FR = new THREE.Frustum(), SP = new THREE.Sphere();
@@ -273,7 +280,9 @@ export class World {
       g.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4)); g.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4)); g.setAttribute('iC', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3)); g.instanceCount = 0;
       const m = new THREE.Mesh(g, this.M.impostor); m.frustumCulled = false; m.receiveShadow = false; m.userData.cap = cap; scene.add(m); return m;
     };
-    this.imp = card(16000); this.impNear = card(3000); this.imp.renderOrder = 4; this.impNear.renderOrder = 3;
+    this.imp = card(16000); this.impNear = card(5000);
+    // shrubs have no pictures of their own: past their last level they borrow a round-crowned tree's, squashed to their size, so far shores keep their thickets
+    for (const [n, from] of [['scruboak', 'liveoak'], ['myrtle', 'oak'], ['bay', 'magnolia'], ['titi', 'magnolia']]) for (const k of this.kindOf[n] || []) { const s = this.kindOf[from]?.find((q) => q.cell >= 0); if (s) k.sub = s.cell; } this.imp.renderOrder = 4; this.impNear.renderOrder = 3;
     this.midC = null; this.farC = null; this.camKey = null; this.shKey = null;
   }
 
@@ -310,18 +319,18 @@ export class World {
   setVistas(s) {
     this.vistas = [];
     const p = {};
-    for (const [mi, name, L, R] of D.META.vistas) {
+    for (const [mi, name, L, R, far = 110] of [...D.META.vistas, ...OVERLOOKS]) {
       const vs = mi * D.MI;
       if (Math.abs(vs - s) > 2500) continue;
       D.pathPos(vs, p);
-      this.vistas.push({ x: p.x, z: p.z, L, R, name });
+      this.vistas.push({ x: p.x, z: p.z, L, R, name, far });
     }
   }
   openedByVista(x, z, d) {
     if (d < 2.2) return false;
     for (const v of this.vistas) {
       const dx = x - v.x, dz = z - v.z, r2 = dx * dx + dz * dz;
-      if (r2 > 110 * 110 || r2 < 4) continue;
+      if (r2 > v.far * v.far || r2 < 4) continue;
       if (!v.L && !v.R) { if (r2 < 14 * 14) return true; continue; }
       const b = (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360, span = (v.R - v.L + 360) % 360 || 360;
       if ((b - v.L + 360) % 360 <= span) return true;
@@ -354,16 +363,17 @@ export class World {
       const k = j * VN + i, x = x0 + i * step, z = z0 + j * step, h = groundH(x, z, info), hb = habXZ(x, z), n = noise2(x * 0.05, z * 0.05);
       P[k * 3] = x; P[k * 3 + 1] = h; P[k * 3 + 2] = z;
       trail[k] = info.d > 50 ? 50 : info.d * info.side; road[k * 2] = info.s - sBase; road[k * 2 + 1] = info.d < 20 ? info.k : 0;
-      let sand = isle ? 1 : SANDY[hb] || 0; const near_ = info.sd < 9 && info.sd > -3 && !(info.dv > 0.05);
-      if (near_ && !isle) sand = Math.max(sand, 0.75 * (1 - smooth(3, 9, info.sd)));      // white bars and bluffs along the rivers
+      let sand = isle ? 1 : SANDY[hb] || 0; if (hb === H.scrub && !isle) sand = Math.max(0.22 + 0.62 * smooth(0.52, 0.72, noise2(x * 0.09 + 31, z * 0.09)), 0.95 * (1 - smooth(1.6, 4.5, info.d)));      // white sand on the tread and in the openings, needles and oak litter under the scrub
+       const near_ = info.sd < 9 && info.sd > -3 && !(info.dv > 0.05);
+      if (near_ && !isle) sand = Math.max(sand, (info.pond ? 0.3 : info.riv ? 0.12 : 0.75) * (1 - smooth(3, 9, info.sd))); if (info.pond) sand = Math.max(sand, info.sand);      // white bars and bluffs along the rivers
       const bank = info.k === 5 || (dike && info.k === 3) ? smooth(2, 5, info.d) * (1 - smooth(30, 40, info.d)) : 0;
       mix[k * 3] = Math.max(0, (MOSSY[hb] || 0.05) + (n - 0.5) * 0.3 - sand * 0.5); mix[k * 3 + 1] = 0; mix[k * 3 + 2] = Math.max(isle ? 0 : GREEN[hb] || 0, bank * 0.9, info.k === 2 ? 0.7 * (1 - smooth(9, 18, info.d)) : 0);
-      fx[k * 4] = bank ? 0 : sand; fx[k * 4 + 1] = isle ? 0 : Math.min(1, Math.max(info.dv * 2.4, info.w > h - 0.25 && !near_ ? 0.8 : 0)); fx[k * 4 + 2] = isle || bank ? 0 : STRAW[hb] || 0; fx[k * 4 + 3] = mid < 41 ? 0.9 : 0.1;
+      fx[k * 4] = bank ? 0 : sand; fx[k * 4 + 1] = isle ? 0 : Math.min(1, Math.max(info.dv * 2.4, info.w > h - 0.25 && !near_ ? 0.8 : 0)); fx[k * 4 + 2] = isle || bank ? 0 : (STRAW[hb] || 0) * (info.pond ? 1 - info.sand : 1); fx[k * 4 + 3] = mid < 41 ? 0.9 : 0.1;
       wy[k] = info.w; const dep = info.w - h; if (dep > -0.02) wet = true;
-      wat[k * 4] = dep; wat[k * 4 + 1] = isle ? 0 : info.sd < -14 ? 0 : (hb === H.swamp || hb === H.cypress ? 0.45 : info.k === 5 || info.sd < 0 ? 0.35 : 0.2) * (1 - spring); wat[k * 4 + 2] = spring; wat[k * 4 + 3] = isle ? 1 : smooth(3, 26, -info.sd) * 0.7 + (hb === H.marsh ? 0.2 : 0.05);
-      opn[k] = isle || info.sd < -10 ? 1 : SHADY[hb] ?? 0.9;
-      const t = 0.92 + noise2(x * 0.4, z * 0.4) * 0.16;
-      col[k * 3] = t; col[k * 3 + 1] = t; col[k * 3 + 2] = t;
+      wat[k * 4] = dep; wat[k * 4 + 1] = isle ? 0 : info.sd < -14 ? 0 : (hb === H.swamp || hb === H.cypress ? 0.45 : info.k === 5 || info.sd < 0 ? 0.35 : 0.2) * (1 - spring); wat[k * 4 + 2] = Math.max(spring, info.clr || 0); if (info.pond || info.riv) wat[k * 4 + 1] = 0; wat[k * 4 + 3] = isle ? 1 : smooth(3, 26, -info.sd) * 0.7 + (hb === H.marsh ? 0.2 : 0.05); if (info.pond) wat[k * 4 + 3] = info.pond === 2 ? 0.01 : Math.min(0.25, wat[k * 4 + 3]);
+      opn[k] = info.riv ? 0.3 : isle || info.sd < -10 ? 1 : SHADY[hb] ?? 0.9;
+      const t = 0.92 + noise2(x * 0.4, z * 0.4) * 0.16, gold = hb === H.pondgrass && !info.sand ? 1 : 0;
+      col[k * 3] = t * (1 + gold * 0.5); col[k * 3 + 1] = t * (1 + gold * 0.12); col[k * 3 + 2] = t * (1 - gold * 0.2);
     }
     g.setAttribute('aRoad', new THREE.BufferAttribute(road, 2));
     g.setAttribute('aTrail', new THREE.BufferAttribute(trail, 1));
@@ -441,7 +451,7 @@ export class World {
     // how far a trunk must stand from whatever you walk on: roads, levees and rail trails are kept clear
     const room = (d, side, k, m) => k === 0 || k === 6 ? d > m : k === 2 ? (side > 0 ? d > 12.5 + m * 0.6 : d > 4 + m) : k === 5 || dike ? d > (dike ? 34 : 13) + m : k === 1 ? d > 3 + m * 0.6 : d > 3.6 + m * 0.6;
     scatter(3.4 * (0.92 + 0.08 * pk), (x, h, z, d, side, ps, dep, sd, wy, k) => {
-      if (!room(d, side, k, 1.9) || R() > dens + 0.12 || onPad(x, z, 6) || dep > 1.15 || sd < -3 || isle) return;
+      if (!room(d, side, k, 1.9) || R() > dens + 0.12 || this.openedByVista(x, z, d) || onPad(x, z, 6) || dep > 1.15 || sd < -3 || isle) return;
       const [hb, F] = at0(x, z); let n = pick(F.t); if (!n) return;
       if (sd < 1 && !/cypress/.test(n)) return; if (dep > 0.3 && !/cypress|maple|magnolia|oak$/.test(n)) return;
       if (this.hidden(ps, d) && d < 3) return;
@@ -452,7 +462,7 @@ export class World {
       stand(n, x, h - 0.05, z, d, R() * 7, s, s, (R() - 0.5) * 0.05, lean);
     });
     scatter(2.3 * pk, (x, h, z, d, side, ps, dep, sd, wy, k) => {
-      if (!room(d, side, k, 1.45) || onPad(x, z, 1) || R() > dens || this.hidden(ps, d) || sd < 0.5) return;
+      if (!room(d, side, k, 1.45) || onPad(x, z, 1) || this.openedByVista(x, z, d) || R() > dens || this.hidden(ps, d) || sd < 0.5) return;
       const [hb, F] = at0(x, z), n = pick(F.s); if (!n || n === 'fern') return;
       if (isle && n !== 'scruboak') return; if (dep > 0.12 && !/knee|titi|bay|mangrove|myrtle/.test(n)) return;
       let s = 0.68 + R() * 0.6; if (d < 2.4) s *= 0.72;
@@ -464,13 +474,19 @@ export class World {
       const [hb, F] = at0(x, z), patch = noise2(x * 0.11 + 40, z * 0.11);
       if (dep > 0.16 || sd < 0) {                                              // floating leaves over the deeper, stiller water
         if (d < 1.4 || isle || sd < -9) return; const f = noise2(x * 0.04 + 60, z * 0.04), r = R(), sun = hb === H.marsh || hb === H.wetprairie || sd < 0 || (hb === H.cypress && noise2(x * 0.025, z * 0.025) > 0.68);
+        if (info.riv) return;
+        if (info.pond) {                                                        // thin rushes standing in the clear shallows, thickest at the edge
+          if (info.sand > 0.35 || sd < -9 || dep > 1.0 || noise2(x * 0.22 + 7, z * 0.22) < 0.33 || R() > 0.95 * (1 - dep * 0.8) * (1 - smooth(2, 9, -sd))) return; const q = 0.6 + R() * 0.45; add('meadow', x, h - 0.02, z, R() * 7, q * 0.75, q * (0.9 + dep * 1.9), 0, 0, [0.42 + R() * 0.3, 0.55 + R() * 0.2, 0.36]); return;
+        }
         if (sun && dep > 0.24 && f > 0.56 && r < 0.2) { add(f > 0.72 ? 'lettuce' : 'lily', x, wy + 0.01, z, R() * 7, 0.7 + R() * 0.7, 1, 0, 0, [0.95, 0.95 + R() * 0.15, 0.9]); return; }
         if (sd < 0) return;
       }
+      if (info.sand > 0.5 && R() > 0.06) return;
       const clear = k === 0 || k === 6 ? 0.72 : k === 2 ? (side > 0 ? 9.9 : 1.6) : k === 5 ? 2.2 : k === 1 ? 2.1 : 2.0; if (d < clear) { if (!(k === 1 || k === 5) || Math.abs(d) > 0.42 || R() > 0.3) return; }
+      if (info.riv && (sd < 2.5 || hb === H.water)) return;
       let n; const verge = (k === 2 && d < 16) || (k === 5 && d < (dike ? 30 : 14)) || (k === 3 && d < (dike ? 30 : 5)) || (k === 4 && d < 5);
       if (verge) n = R() < 0.5 ? (R() < 0.75 ? 'grass' : 'meadow') : null; else if (isle && hb !== H.dune) n = info.d > 7 && R() < 0.16 ? 'seaoats' : null; else n = pick(F.c);
-      if (!n || R() > dens * (0.5 + patch * 1.0) + (hb === H.marsh ? 0.4 : 0.05)) return;
+      if (!n || R() > dens * (0.5 + patch * 1.0 + (hb === H.pondgrass ? 0.5 : 0)) + (hb === H.marsh ? 0.4 : 0.05)) return;
       if (isle && (sd < 26 || patch < 0.42)) return;
       const tall = n === 'sawgrass' || n === 'cattail'; if (tall && d < 1.3) return;
       const s = (0.62 + R() * 0.6) * (d < 1.4 ? 0.6 : 1) * (tall ? 0.72 + R() * 0.3 : 1) * (verge ? 0.55 : 1), t = 0.85 + R() * 0.3;
@@ -493,7 +509,7 @@ export class World {
       if (p.k === 2 && u % 14 === 0 && !p.b) { const [x, h, z] = at(0, -3.4 - (hash2(u >> 7, 2) > 0.5 ? 17 : 0)); if (!onPad(x, z, 1)) add('upole', x, h, z, heading, 1, 1); }
       if (p.b) continue;
       if (u % (p.k ? 40 : 14) === 0) {                                         // two by six inches of orange paint: on a tree in the woods, on a post in the open
-        const wood = p.k === 0 && !isle && ![H.marsh, H.wetprairie, H.dryprairie, H.dune, H.saltmarsh, H.pasture, H.water, H.urban].includes(hb), sd = hash2(u, 9) < 0.5 ? -1 : 1, [x, h, z] = at(2, p.k === 2 ? -2.1 : p.k === 5 ? sd * 3 : p.k ? sd * 2.6 : sd * 1.55); if (onPad(x, z, 0.2)) continue;
+        const wood = p.k === 0 && !isle && ![H.marsh, H.wetprairie, H.dryprairie, H.dune, H.saltmarsh, H.pasture, H.water, H.urban, H.pondgrass, H.shallows].includes(hb), sd = hash2(u, 9) < 0.5 ? -1 : 1, [x, h, z] = at(2, p.k === 2 ? -2.1 : p.k === 5 ? sd * 3 : p.k ? sd * 2.6 : sd * 1.55); if (onPad(x, z, 0.2)) continue;
         const tr = hb === H.cypress || (hb === H.swamp && i2.w > h) ? 'cypresstrunk' : PINY.has(hb) ? 'pinetrunk' : 'trunk';
         add(wood ? tr : 'post', x, h - 0.05, z, 0, 1); const rd = wood ? (tr === 'cypresstrunk' ? 0.2 : 0.172) : 0.085; for (const f of [1, -1]) add('blaze', x + Math.sin(heading) * rd * f, h + (tr === 'cypresstrunk' && wood ? 1.75 : 1.45), z + Math.cos(heading) * rd * f, heading + (f < 0 ? Math.PI : 0), 1, 1, 0, 0, [1, 1, 1]);
       }
@@ -530,7 +546,7 @@ export class World {
     const list = []; for (const c of this.chunks.values()) { SP.center.set((c.cx + 0.5) * CH, c.cy, (c.cz + 0.5) * CH); SP.radius = c.rad; if (FR.intersectsSphere(SP)) list.push([(SP.center.x - p.x) ** 2 + (SP.center.z - p.z) ** 2, c]); }
     list.sort((a, b) => a[0] - b[0]);                                            // near first: early depth rejection saves the most work
     for (const [d2, c] of list) for (const g of c.packed) {
-      const k = g.k, far = k.far, L = k.lods.length, w = g.w, max = k.cover ? gmax : k.cell >= 0 ? 1e9 : far[L - 1] * LK + 2;
+      const k = g.k, far = k.far, L = k.lods.length, w = g.w, max = k.cover ? gmax : k.cell >= 0 || k.sub >= 0 ? 1e9 : far[L - 1] * LK + 2;
       if (d2 > (max + CH) ** 2) continue;
       for (let i = 0, o = 0; i < g.n; i++, o += 6) {
         const x = w[o], y = w[o + 1], z = w[o + 2], r = w[o + 3], d = Math.hypot(x - p.x, z - p.z); if (d > max) continue;
@@ -538,6 +554,9 @@ export class World {
         for (let l = 0; l < L; l++) {                                            // both levels are drawn while one melts into the other
           if (l && d < far[l - 1] * LK - 2.3) break; if (d > far[l] * LK + 2.3) continue;
           put(k.lods[l], g, i);
+        }
+        if (k.sub >= 0 && d > far[L - 1] * LK - 2.3 && ni < icap) {
+          const q4 = ni * 4, m = g.m, e = i * 16, sh = 0.62; iA[q4] = x; iA[q4 + 1] = m[e + 13] - 0.35 * w[o + 5]; iA[q4 + 2] = z; iA[q4 + 3] = Math.atan2(-m[e + 2], m[e]); iB[q4] = k.reach * 2.5 * w[o + 4]; iB[q4 + 1] = (k.h * 1.1 + 0.35) * w[o + 5]; iB[q4 + 2] = k.sub; iB[q4 + 3] = 0; iC[ni * 3] = g.t[i * 3] * sh * 1.1; iC[ni * 3 + 1] = g.t[i * 3 + 1] * sh; iC[ni * 3 + 2] = g.t[i * 3 + 2] * sh; ni++;
         }
         if (k.cell >= 0 && d > far[L - 1] * LK - 2.3 && ni < icap) {
           const D2 = this.bake.dims[k.cell], q4 = ni * 4, m = g.m, e = i * 16; iA[q4] = x; iA[q4 + 1] = m[e + 13]; iA[q4 + 2] = z; iA[q4 + 3] = Math.atan2(-m[e + 2], m[e]); iB[q4] = D2[0] * w[o + 4]; iB[q4 + 1] = D2[1] * w[o + 5]; iB[q4 + 2] = k.cell; iB[q4 + 3] = 0; iC[ni * 3] = g.t[i * 3]; iC[ni * 3 + 1] = g.t[i * 3 + 1]; iC[ni * 3 + 2] = g.t[i * 3 + 2]; ni++;
@@ -588,11 +607,17 @@ export class World {
     for (const [d2, x, z, i, j] of list) {
       if (n >= cap) break;
       const hb = habXZ(x, z), F = FC[hb] ||= (() => { const t = flora(hb, reg).t.filter(([q]) => this.kindOf[q][0].cell >= 0), sum = t.reduce((a, q) => a + q[1], 0); return { t, sum, p: Math.min(1, sum * 2.6) }; })(); if (!F.sum || hash2(i + 9, j + 4) > F.p) continue;
-      const h = groundH(x, z, info); if (info.d < (dikeAt(this.playerMile, info.k) ? 48 : 14) || info.sd < 2 || sandy(this.playerMile) || onPad(x, z, 4)) continue;
+      const h = groundH(x, z, info); if (this.openedByVista(x, z, 9)) continue; if (info.d < (dikeAt(this.playerMile, info.k) ? 48 : 14) || info.sd < 2 || sandy(this.playerMile) || onPad(x, z, 4)) continue;
       let r = hash2(i + 13, j + 5) * F.sum, nm = F.t[0][0]; for (const [q, w] of F.t) { nm = q; if ((r -= w) <= 0) break; } const ks = this.kindOf[nm], k = ks[hash2(i + 1, j + 8) * ks.length | 0], D2 = this.bake.dims[k.cell];
       const s = (0.78 + hash2(i + 5, j) * 0.5) * (1 + Math.min(0.35, Math.sqrt(d2) / 2600)), t = 0.82 + hash2(i + 2, j + 2) * 0.34, tw = SPTINT[k.name] || [1, 1, 1], wm = 0.92 + 0.2 * noise2(x * 0.02 + 5, z * 0.02), slim = /pine|palm|sabal|cypress|leaf/.test(nm) ? 1.12 : 1.36;
       A[n * 4] = x; A[n * 4 + 1] = h - 0.5; A[n * 4 + 2] = z; A[n * 4 + 3] = hash2(i, j + 11) * 6.283; B[n * 4] = D2[0] * s * slim; B[n * 4 + 1] = D2[1] * s * 0.94; B[n * 4 + 2] = k.cell; B[n * 4 + 3] = 1;
       C[n * 3] = t * tw[0] * wm; C[n * 3 + 1] = t * tw[1]; C[n * 3 + 2] = t * tw[2]; n++;
+    }
+    // thickets under and between the distant trees
+    const sub = this.kindOf.scruboak?.[0]?.sub, S2 = 5.2 / Math.sqrt(this.q.imp), R2 = Math.min(half, 340); if (sub >= 0) for (let j = Math.floor((cz - R2) / S2); j <= (cz + R2) / S2 && n < cap; j++) for (let i = Math.floor((cx - R2) / S2); i <= (cx + R2) / S2 && n < cap; i++) {
+      const x = (i + hash2(i + 21, j)) * S2, z = (j + hash2(j + 21, i)) * S2, d2 = (x - cx) ** 2 + (z - cz) ** 2; if (d2 > R2 * R2) continue; const hb = habXZ(x, z), p = SHRUBBY[hb]; if (!p || hash2(i + 4, j + 17) > p) continue;
+      const h = groundH(x, z, info); if (info.d < 14 || info.sd < 2 || onPad(x, z, 3)) continue; const s = 0.8 + hash2(i + 6, j + 1) * 0.9, t = 0.5 + hash2(i + 8, j + 2) * 0.22;
+      A[n * 4] = x; A[n * 4 + 1] = h - 0.4; A[n * 4 + 2] = z; A[n * 4 + 3] = hash2(i, j + 31) * 6.283; B[n * 4] = 3.6 * s; B[n * 4 + 1] = 2.1 * s + 0.4; B[n * 4 + 2] = sub; B[n * 4 + 3] = 1; C[n * 3] = t * 1.12; C[n * 3 + 1] = t; C[n * 3 + 2] = t * 0.85; n++;
     }
     G.instanceCount = n; for (const a of ['iA', 'iB', 'iC']) G.attributes[a].needsUpdate = true;
   }

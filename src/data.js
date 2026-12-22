@@ -1,5 +1,6 @@
 // Real trail data: the Florida Trail Association's official route, camps, public elevation tiles and Florida's land cover map.
 import META from '../data/trail.json';
+import { pondAt, ASK } from './ponds.js';
 import { file } from './util.js';
 export { META };
 export const MI = 1609.344;
@@ -59,7 +60,7 @@ export async function loadData(B) {
   HAB = new Habitat(META.hab, hh, hb); FARHAB = new Habitat(META.far, fh, fb, true);
 }
 // what grows where (Florida land cover map, 33 m cells), how far it is to open water, and how high that water stands
-export const H = { none: 0, cypress: 1, swamp: 2, marsh: 3, wetprairie: 4, wetflat: 5, flatwoods: 6, dryprairie: 7, sandhill: 8, scrub: 9, hammock: 10, dune: 11, saltmarsh: 12, water: 13, pasture: 14, urban: 15, plantation: 16, shrubwet: 17, mangrove: 18 };
+export const H = { none: 0, cypress: 1, swamp: 2, marsh: 3, wetprairie: 4, wetflat: 5, flatwoods: 6, dryprairie: 7, sandhill: 8, scrub: 9, hammock: 10, dune: 11, saltmarsh: 12, water: 13, pasture: 14, urban: 15, plantation: 16, shrubwet: 17, mangrove: 18, pondgrass: 19, shallows: 20 };
 export const HNAME = Object.keys(H);
 let HAB, FARHAB;
 class Habitat {
@@ -71,7 +72,14 @@ class Habitat {
   }
   i(x, y) { const T = this.T, tx = Math.floor(x / T), ty = Math.floor(y / T), o = this.map.get(tx * 100000 + ty); return o === undefined ? -1 : o + (y - ty * T) * T + x - tx * T; }
 }
-export function habAt(lat, lon) {
+export function habAt(lat, lon) {      // what the map says, corrected near the true pond and prairie outlines (ponds.js); told in the names the rest of the game knows
+  const h = habFine(lat, lon); return h === 19 ? 7 : h === 20 ? 13 : h;
+}
+export function habFine(lat, lon) {
+  const p = pondAt(lat, lon); if (!p) return habRaw(lat, lon); if (p.river) return p.sd < 0 ? 13 : 10; if (p.sd < 0) return p.sd > (p.hid ? -9 : -7) ? 20 : 13; if (p.gd < 0 && !p.wood) return 19;
+  const h = habRaw(lat, lon); return !p.wood && (h === 3 || h === 4 || (h === 13 && p.sd < 60)) ? 9 : h;
+}
+function habRaw(lat, lon) {
   let i = HAB.i(Math.floor(lon / HAB.dlon), Math.floor(lat / HAB.dlat)); if (i >= 0) return HAB.c[i];
   i = FARHAB.i(Math.floor(lon / FARHAB.dlon), Math.floor(lat / FARHAB.dlat)); return i >= 0 ? FARHAB.c[i] : 13;
 }
@@ -135,3 +143,5 @@ export function stateAt(mi) {
   for (const [m, st] of META.states) if (mi >= m) s = st; else break;
   return s;
 }
+
+ASK.hab = habRaw; ASK.dem = (lat, lon) => demNear(lat, lon);

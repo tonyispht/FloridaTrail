@@ -17,6 +17,8 @@ import { buildShelter } from './shelter.js';
 import { makeSocial, isEvening, CHAT, fireTalk } from './social.js';
 import { Dog, DOGS, bannedAt, petWords, dogName, isCat } from './dog.js';
 import { SITES, buildSite } from './landmarks.js';
+import { buildShoals } from './shoals.js';
+let shoals = null;
 import { Post } from './post.js';
 import { makeFx, dress } from './fx.js';
 import { makeCreeks } from './creeks.js';
@@ -293,7 +295,7 @@ function rebase() {
   for (const o of sites.values()) o.dispose();
   sites.clear();
   trail.reset();
-  pads.length = 0; bridges?.reset();
+  pads.length = 0; bridges?.reset(); if (shoals) { shoals.dispose(); shoals = null; }
   D.setFrame(S.s); world.reset(); buildPathIndex(S.s); world.setVistas(S.s);
   heading = dirAt(S.s);
   if (ro) { const q = D.pathPos(S.s, {}); roam.x = q.x + ro[0]; roam.z = q.z + ro[1]; heading = roam.yaw; }
@@ -302,7 +304,7 @@ function rebase() {
 let ambT = 6, ambTalk = [];
 const sites = new Map();
 function ensureSites() {
-  bridges?.tick();
+  bridges?.tick(); { const near = Math.abs(S.s - 616.95 * D.MI) < 420; if (near && !shoals && world) shoals = buildShoals(scene, waterAt); else if (!near && shoals) { shoals.dispose(); shoals = null; } }
   for (const site of SITES) {
     const ahead = (site.m * D.MI - S.s) * dir(), sp = site.span || 0, want = ahead < 300 + sp && ahead > -130 - sp;
     let o = sites.get(site);
