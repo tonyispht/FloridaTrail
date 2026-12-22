@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import * as B from './beast.js';
 import { DOGS } from './dog.js';
 import { small } from './small.js';
-import { gator, armadillo, tortoise } from './fauna.js';
+import { SURF } from './surf.js';
+import { gator, gatorLegs, armadillo, tortoise } from './fauna.js';
 
 const wild = (o) => ({ snout: 1, size: 1, fluff: 1, ear: 'erect', nose: 0x1a1512, bare: true, ...o });
 const COYOTE = wild({ body: 0x9a8468, chest: 0xd9cbb0, legs: 0xa98a60, head: 0x94795a, muzzle: 0xc9b797, ears: 0x8c6a48, tail: 0x7d6a54, size: 0.86, snout: 1.05, fluff: 0.95 }), FOX = wild({ body: 0xc0602a, chest: 0xf0e6d8, legs: 0x2a1f1a, head: 0xc4652e, muzzle: 0xf0e6d8, ears: 0x2a1f1a, tail: 0xc96a34, size: 0.6, snout: 0.95, fluff: 1.5 }), BOBCAT = wild({ cat: true, body: 0xa9835a, stripe: 0x5a4028, soft: 0.55, chest: 0xe8dcc4, legs: 0xa9835a, paws: 0xb89468, muzzle: 0xeee3cf, nose: 0xb87a6a, eye: 0xc2a83a, size: 1.9, fluff: 1.0 });
@@ -13,12 +14,12 @@ function shellBeast(g, len) {
   const group = new THREE.Group(), body = new THREE.Group(); body.add(g); group.add(body); const u = g.userData.gator?.u, sh = g.userData.shell; let ph = 0, amp = 0.02, low = 0;
   return { group, body, info: { kind: 'shell' }, groundH: null, update(dt, st) {
     const v = st.speed || 0; ph += dt * (u ? 0.6 + v * 5.5 : v * 16); low += ((st.pose === 'lie' ? 1 : 0) - low) * Math.min(1, dt * 4);
-    if (u) { amp += ((st.wag ? 0.03 + st.wag * 0.08 : 0.02) + Math.min(0.1, v * 0.07) - amp) * Math.min(1, dt * 4); u.uPhs.value = ph; u.uAmp.value = amp; g.position.y = len * 0.035 * (1 - low) * Math.min(1, v * 2 + 0.3); g.rotation.x = -0.22 * (st.rear || 0) - 0.1 * (st.call || 0); g.rotation.y = (st.lookY || 0) * 0.12; if (st.call > 0.1) g.position.x = Math.sin(ph * 40) * 0.004; }
+    if (u) { gatorLegs(g, v, dt, this.swim); amp += ((st.wag ? 0.03 + st.wag * 0.08 : 0.02) + Math.min(0.1, v * 0.07) - amp) * Math.min(1, dt * 4); u.uPhs.value = ph; u.uAmp.value = amp; g.position.y = len * 0.035 * (1 - low) * Math.min(1, v * 2 + 0.3); g.rotation.x = -0.22 * (st.rear || 0) - 0.1 * (st.call || 0); g.rotation.y = (st.lookY || 0) * 0.12; if (st.call > 0.1) g.position.x = Math.sin(ph * 40) * 0.004; }
     else if (sh) { for (const [q, o] of sh.legs) q.rotation.x = Math.sin(ph + o) * 0.6 * Math.min(1, v * 3); sh.h.rotation.x = 0.35 * (st.graze || 0) - 0.3 * (st.rear || 0); sh.h.rotation.y = (st.lookY || 0) * 0.7; g.position.y = -0.03 * low; g.rotation.x = -0.35 * (st.rear || 0); }
   }, dispose() { group.removeFromParent(); } };
 }
 const W = {
-  gator: { n: 'Alligator', e: '🐊', make: () => shellBeast(gator(3.1), 3), h: 0.62, far: 1.25, poses: ['lie', 'rear'], snd: ['gator', 1, 1], howl: 5, say: { lie: ['☀️', 'Bask'], rear: ['🐊', 'Raise your head'] } }, babygator: { n: 'Young alligator', e: '🐊', make: () => shellBeast(gator(1.1), 1), h: 0.24, far: 0.7, poses: ['lie', 'rear'], snd: ['gator', 1.9, 0.5], howl: 2.6, say: { lie: ['☀️', 'Bask'], rear: ['🐊', 'Raise your head'] } },
+  gator: { n: 'Alligator', e: '🐊', make: () => shellBeast(gator(3.1), 3), h: 0.62, far: 1.25, float: 0.2, poses: ['lie', 'rear'], snd: ['gator', 1, 1], howl: 5, say: { lie: ['☀️', 'Bask'], rear: ['🐊', 'Raise your head'] } }, babygator: { n: 'Young alligator', e: '🐊', make: () => shellBeast(gator(1.1), 1), h: 0.24, far: 0.7, float: 0.07, poses: ['lie', 'rear'], snd: ['gator', 1.9, 0.5], howl: 2.6, say: { lie: ['☀️', 'Bask'], rear: ['🐊', 'Raise your head'] } },
   panther: { n: 'Florida panther', e: '🐆', make: () => B.panther(), h: 0.85, far: 1.05, poses: ['sit', 'lie', 'eat'], snd: ['acat', 0.48, 1] }, hog: { n: 'Wild hog', e: '🐗', make: () => B.hog(), h: 0.75, far: 1, poses: ['lie', 'eat'], snd: ['asnort', 0.62, 1] }, piglet: { n: 'Piglet', e: '🐖', make: () => B.hog(true), h: 0.35, far: 0.7, poses: ['lie', 'eat'], snd: ['asnort', 1.35, 0.6] },
   bear: { n: 'Black bear', e: '🐻', make: () => B.bear(), h: 1.0, far: 1.25, poses: ['sit', 'lie', 'eat', 'rear'], snd: ['abear', 1, 1] }, cub: { n: 'Bear cub', e: '🧸', make: () => B.bear(true), h: 0.55, far: 0.85, poses: ['sit', 'lie', 'eat', 'rear'], snd: ['abear', 1.75, 0.55] },
   buck: { n: 'Buck', e: '🦌', make: () => B.deer(true), h: 1.35, far: 1.2, poses: ['lie', 'eat'], snd: ['asnort', 1.1, 0.9] }, doe: { n: 'Doe', e: '🦌', make: () => B.deer(false), h: 1.3, far: 1.15, poses: ['lie', 'eat'], snd: ['ableat', 1, 0.7] }, fawn: { n: 'Fawn', e: '🦌', make: () => B.deer(false, true), h: 0.8, far: 0.9, poses: ['lie', 'eat'], snd: ['ableat', 1.4, 0.5] },
@@ -39,7 +40,9 @@ export class Critter {
   constructor(kind, look = '') { this.kind = W[kind] ? kind : 'bear'; this.k = W[this.kind]; this.beast = this.k.make(look); this.group = new THREE.Group(); this.group.add(this.beast.group); this.t = Math.random() * 9; this.a = {}; this.pose = 'stand'; this.h = this.k.h; this.scale = this.beast.group.scale.x; this.pitch = 0; this.beast.update(0.01, {}, 5); }
   act(name) { this.a[name] = name === 'call' ? this.k.howl || 1.5 : name === 'jump' ? 0.62 : name === 'wag' ? 3 : 0.9; }
   // place it: feet on the ground, body tilted with the slope
-  put(x, z, yaw, groundH) { this.beast.groundH = groundH; const L = this.beast.snake ? 0.3 : Math.max(this.h < 0.3 ? 0.12 : 0.3, this.h * 0.45), fx = Math.sin(yaw) * L, fz = Math.cos(yaw) * L, to = Math.atan2(groundH(x - fx, z - fz) - groundH(x + fx, z + fz), 2 * L); this.pitch += (to - this.pitch) * 0.25; this.group.position.set(x, groundH(x, z), z); this.group.rotation.set(this.beast.snake ? 0 : this.pitch * (this.pose === 'rear' && this.h > 0.12 ? 0.2 : 1), yaw, 0, 'YXZ'); }
+  put(x, z, yaw, ground) {
+    const lift = this.beast.snake ? 0.004 : this.h < 0.15 ? 0.02 : this.k.float ?? this.h * 0.5, W = SURF.at?.(x, z), wy = W?.y, groundH = W && W.depth > lift + 0.03 ? (X, Z) => { const q = SURF.at(X, Z); return q.depth > lift ? Math.max(ground(X, Z), q.y - lift) : ground(X, Z); } : ground; this.beast.swim = groundH !== ground;
+    this.beast.groundH = groundH; const L = this.beast.snake ? 0.3 : Math.max(this.h < 0.3 ? 0.12 : 0.3, this.h * 0.45), fx = Math.sin(yaw) * L, fz = Math.cos(yaw) * L, to = Math.atan2(groundH(x - fx, z - fz) - groundH(x + fx, z + fz), 2 * L); this.pitch += (to - this.pitch) * 0.25; this.group.position.set(x, groundH(x, z), z); this.group.rotation.set(this.beast.snake ? 0 : this.pitch * (this.pose === 'rear' && this.h > 0.12 ? 0.2 : 1), yaw, 0, 'YXZ'); }
   update(dt, speed, camD, lookY = null) {
     this.t += dt; const a = this.a, b = this.beast, still = speed < 0.12, on = (n) => (a[n] || 0) > 0, p = still ? this.pose : 'stand'; for (const n in a) a[n] = Math.max(0, a[n] - dt);
     const bell = (n, d) => (on(n) ? Math.sin(Math.min(1, a[n] / d) * Math.PI) : 0), D = this.k.howl || 1.5;

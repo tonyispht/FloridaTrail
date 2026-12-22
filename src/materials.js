@@ -1,6 +1,7 @@
 // Every surface in the woods: leaves that let the sun through, bark, rock, the blended forest floor and the far hills.
 import * as THREE from 'three';
 import { atmo } from './sky.js';
+import { RIP, RIP_GLSL } from './water.js';
 import { PHOTO2 } from './textures.js';
 
 export const uHole = { value: new THREE.Vector4() }, uHoleB = { value: new THREE.Vector4() };
@@ -250,11 +251,18 @@ export function makeMaterials(T) {
         }`);
   });
 
+  // lily pads and water lettuce ride the waves and get pushed about by the current
+  { const was = M.lily.onBeforeCompile; M.lily.onBeforeCompile = (sh, r) => { was(sh, r); Object.assign(sh.uniforms, RIP); sh.vertexShader = RIP_GLSL + sh.vertexShader.replace('#include <project_vertex>', `
+      #ifdef USE_INSTANCING
+      { mat3 im = mat3(instanceMatrix); vec4 c0 = modelMatrix*instanceMatrix*vec4(transformed*vec3(0.75,0.0,0.75),1.0); vec2 lu; float lk = ripIn(c0.xz, lu); if (lk > 0.0) { vec4 a = ripAt(lu), d = texture2D(tWeed, lu); transformed += (transpose(im)*(vec3(d.x*0.45, a.w, d.y*0.45)*lk))/max(dot(im[0],im[0]),1e-4); } }
+      #endif
+      #include <project_vertex>`); }; M.lily.customProgramCacheKey = () => 'lily-afloat'; }
+
   /* ---------- swamps, creeks, rivers and the Gulf near the hiker ---------- */
   M.water = atmo(new THREE.MeshStandardMaterial({ roughness: 0.12, vertexColors: true }), 'water', (sh) => {
-    Object.assign(sh.uniforms, { tFloor: { value: G.floor.map }, uOpen });
+    Object.assign(sh.uniforms, { tFloor: { value: G.floor.map }, uOpen, ...RIP });
     sh.vertexShader = 'attribute vec4 aWat; attribute float aOpn; varying vec4 vWat; varying float vOpn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWat = aWat; vOpn = aOpn;');
-    sh.fragmentShader = `uniform sampler2D tFloor; uniform float uOpen; varying vec4 vWat; varying float vOpn; vec3 wN = vec3(0.0,1.0,0.0); float weed = 0.0;
+    sh.fragmentShader = `${RIP_GLSL} uniform sampler2D tFloor; uniform float uOpen; varying vec4 vWat; varying float vOpn; vec3 wN = vec3(0.0,1.0,0.0); float weed = 0.0;
       #define gn cs_n
       float wh(vec2 p){ return cs_h(p); }
     ` + sh.fragmentShader.replace('#include <color_fragment>', `
@@ -262,13 +270,15 @@ export function makeMaterials(T) {
         vec2 w = vW.xz; float cd = distance(vW, cameraPosition), dep = vWat.x - 0.02 - (gn(w*1.35)*0.085 + gn(w*4.3)*0.04)*(1.0-smoothstep(0.16,0.4,vWat.x)); if (dep < 0.0) discard;
         vec3 bot = texture2D(tFloor, w*0.62).rgb*vec3(0.55,0.36,0.17)*(0.75+0.5*gn(w*0.4)); bot = mix(bot, vec3(0.62,0.58,0.45), vWat.z);
         vec3 tea = mix(vec3(0.013,0.010,0.006), vec3(0.02,0.17,0.17), vWat.z), k = mix(vec3(3.4,5.6,10.0), vec3(1.1,0.35,0.42), vWat.z);
-        diffuseColor.rgb = mix(tea, bot, exp(-k*max(dep,0.0)));
-        float wn = gn(w*0.16+5.0)*0.55 + gn(w*0.7)*0.3 + gn(w*3.1)*0.15; weed = smoothstep(0.80-0.5*vWat.y, 0.84-0.5*vWat.y, wn)*step(0.02,vWat.y); float sp = gn(w*31.0)*0.6+gn(w*67.0)*0.4; weed *= smoothstep(0.30,0.42,sp);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16,0.27,0.045)*(0.6+0.8*sp), weed);
+        vec2 ru; float rk = ripIn(w, ru); vec4 rp = vec4(0.0), rd = vec4(0.0); if (rk > 0.0) { rp = ripAt(ru)*rk; rd = texture2D(tWeed, ru)*rk; }      // the living water round the hiker (water.js)
+        diffuseColor.rgb = mix(tea, bot, exp(-k*max(dep + rp.w,0.0)));
+        vec2 dw = w - rd.xy + rp.xy*0.05; float wn = gn(dw*0.16+5.0)*0.55 + gn(dw*0.7)*0.3 + gn(dw*3.1)*0.15 - clamp(rd.z,-0.35,1.4)*0.13; weed = smoothstep(0.80-0.5*vWat.y, 0.84-0.5*vWat.y, wn)*step(0.02,vWat.y); vec2 dq = w + rp.xy*0.05; if (rk > 0.0) dq -= texture2D(tWeed, (floor(ru*64.0)+0.5)/64.0).xy*rk; float sp = gn(dq*31.0)*0.6+gn(dq*67.0)*0.4; weed *= smoothstep(0.30,0.42,sp - clamp(rd.z,-0.2,1.0)*0.16);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16,0.27,0.045)*(0.6+0.8*sp)*clamp(1.0+dot(rp.xy,vec2(0.8,0.6))*3.2,0.45,1.7), weed);
         float foam = vWat.z*vWat.w*smoothstep(0.55,0.1,dep)*smoothstep(0.45,0.7,gn(w*1.7 + vec2(uTime*0.35,0.0))*0.6+gn(w*5.0-uTime*0.5)*0.4 + 0.18*sin(uTime*0.9+dep*9.0)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86,0.9,0.9), clamp(foam*1.5,0.0,0.9)); weed = max(weed, foam);
+        if (rd.w > 0.02) { float bub = smoothstep(1.0-rd.w*0.75, 1.12-rd.w*0.6, gn(dw*9.0)*0.55+gn(dw*27.0)*0.45)*min(1.0,rd.w*1.6); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62,0.60,0.52), bub*0.7); weed = max(weed, bub*0.8); }      // churned-up bubbles
         { float t = uTime, amp = (0.10 + 0.9*vWat.w)*(0.35+uWind)/(1.0+cd*0.03); vec2 q = w*mix(1.0,0.75,vWat.w); float a = gn(q*1.6+vec2(t*0.35,t*0.13))+0.55*gn(q*4.1-vec2(t*0.4,-t*0.5)), b = gn((q+vec2(0.16,0.0))*1.6+vec2(t*0.35,t*0.13))+0.55*gn((q+vec2(0.16,0.0))*4.1-vec2(t*0.4,-t*0.5)), c = gn((q+vec2(0.0,0.16))*1.6+vec2(t*0.35,t*0.13))+0.55*gn((q+vec2(0.0,0.16))*4.1-vec2(t*0.4,-t*0.5));
           vec2 g2 = vec2(a-b,a-c)*amp*0.95; if (uRain > 0.01) for (int i=0;i<2;i++){ vec2 u = w*2.6+float(i)*17.7, id = floor(u), f = fract(u)-0.5-(vec2(wh(id),wh(id+5.1))-0.5)*0.5; float aa = fract(t*1.2+wh(id+2.7)), d = length(f); g2 += f/max(d,1e-3)*sin((d-aa*0.45)*55.0)*smoothstep(0.07,0.0,abs(d-aa*0.45))*(1.0-aa)*uRain*0.35; }
-          wN = normalize(vec3(g2.x, 1.0, g2.y)); }`)
+          g2 += rp.xy*1.7; wN = normalize(vec3(g2.x, 1.0, g2.y)); }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(0.16, 0.9, weed);')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix*vec4(wN,0.0)).xyz);')
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>

@@ -66,7 +66,7 @@ export function makePassers({ D, scene, groundH }) {
       }
     },
     reset() { for (const w of live) w.p.group.removeFromParent(); live.length = 0; nextAt = null; },
-    get count() { return live.length; },
+    live, get count() { return live.length; },
     debug() { return live.map((w) => ({ s: w.s, dir: w.dir, pos: w.p.group.position.toArray().map((v) => +v.toFixed(2)), inScene: !!w.p.group.parent, vis: w.p.group.visible })); },
     gap(s) { return live.reduce((m, w) => Math.min(m, Math.abs(w.s - s)), 1e9); }
   };

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { ATM } from './sky.js';
+import { RIP, RIP_GLSL } from './water.js';
 
 const VS = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }';
 const DEPTH = `uniform sampler2D tDepth; uniform mat4 proj, invProj; varying vec2 vUv;
@@ -40,12 +41,13 @@ export class Post {
       }`);
     this.mat = mat({
       ...cam, t: { value: null }, tAO: { value: null }, useAO: { value: 0 }, aoTexel: { value: new THREE.Vector2() },
-      up: { value: new THREE.Vector3() }, sun: { value: new THREE.Vector2() }, shaft: { value: 0 }, col: { value: new THREE.Color() }, night: { value: 0 }, rain: { value: 0 },
+      ...RIP, ax: { value: new THREE.Vector3() }, az: { value: new THREE.Vector3() }, camXZ: { value: new THREE.Vector2() }, up: { value: new THREE.Vector3() }, sun: { value: new THREE.Vector2() }, shaft: { value: 0 }, col: { value: new THREE.Color() }, night: { value: 0 }, rain: { value: 0 },
       tBloom: { value: null }, tBloom2: { value: null }, bloomAmt: { value: 0 }, flash: { value: 0 }, tint: { value: new THREE.Vector3(1, 1, 1) }, sat: { value: 1 }, contrast: { value: 1 },
       dof: { value: 0 }, focus: { value: 5 }, lens: { value: 0 }, clock: { value: 0 }, aspect: { value: 1 },
       ultra: { value: 0 }, expo: { value: 1.4 }, sharp: { value: 0.22 }, tShaft: { value: null }, px: { value: new THREE.Vector2() }, tVol: { value: null }, volOn: { value: 0 }, dofN: { value: 12 }, shaftN: { value: 28 }
     }, `${DEPTH}
-      uniform sampler2D t, tAO, tBloom, tBloom2, tVol, tShaft; uniform vec2 px; uniform float expo, sharp, useAO, shaft, night, rain, bloomAmt, flash, sat, contrast, dof, focus, lens, clock, aspect, ultra, volOn, dofN, shaftN; uniform vec2 sun, aoTexel; uniform vec3 col, up, tint;
+      uniform sampler2D t, tAO, tBloom, tBloom2, tVol, tShaft; uniform vec2 px; uniform float expo, sharp, useAO, shaft, night, rain, bloomAmt, flash, sat, contrast, dof, focus, lens, clock, aspect, ultra, volOn, dofN, shaftN; uniform vec2 sun, aoTexel; uniform vec3 col, up, tint, ax, az; uniform vec2 camXZ;
+      ${RIP_GLSL}
       float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       vec2 lensDrops(vec2 uv, out float m){                     // raindrops and spray on the lens: each bends the picture behind it
         m = 0.0; vec2 off = vec2(0.0);
@@ -74,7 +76,8 @@ export class Post {
         return acc/wsum;
       }
       vec3 reflection(vec3 base, float k){             // march the reflected ray across the picture
-        vec3 P = viewPos(vUv), R = reflect(normalize(P), up);
+        vec3 P = viewPos(vUv), nn = up; { vec2 ru; float rk = ripIn(vec2(dot(P,ax),dot(P,az))+camXZ, ru); if (rk > 0.0) { vec2 s2 = ripAt(ru).xy*rk*1.5; nn = normalize(up + ax*s2.x + az*s2.y); } }      // waves bend the mirror image
+        vec3 R = reflect(normalize(P), nn);
         float s = 0.14 + ign(gl_FragCoord.xy)*0.025; vec2 last = vec2(-1.0);
         for(int i=0;i<48;i++){
           vec3 q = P + R*s; vec4 c = proj*vec4(q,1.0); vec2 uv = c.xy/c.w*0.5+0.5;
@@ -245,7 +248,7 @@ export class Post {
     const u = this.mat.uniforms;
     this.cam.proj.value.copy(camera.projectionMatrix); this.cam.invProj.value.copy(camera.projectionMatrixInverse);
     this.cam.tDepth.value = this.rt.depthTexture;
-    u.up.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
+    u.up.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse); u.ax.value.set(1, 0, 0).transformDirection(camera.matrixWorldInverse); u.az.value.set(0, 0, 1).transformDirection(camera.matrixWorldInverse); u.camXZ.value.set(camera.matrixWorld.elements[12], camera.matrixWorld.elements[14]);
     if (this.ao) { r.setRenderTarget(this.ao); this.aoQuad.render(r); u.tAO.value = this.ao.texture; }
     if (this.vl && this.volOn) {
       const V = this.volMat.uniforms, sh = this.shadow, tex = sh?.map?.texture;

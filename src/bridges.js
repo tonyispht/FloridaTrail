@@ -10,7 +10,8 @@ export function makeBridges({ scene, getS }) {
   const live = new Map();
   function build(b) {
     const [m0, m1, kind, name] = b, s0 = m0 * D.MI, s1 = m1 * D.MI, K = new Kit(Math.round(m0 * 100)), R = rng(Math.round(m0 * 977)), G = new THREE.Group(), board = kind === 'board', step = board ? 1.6 : 2, pt = [];
-    for (let s = s0 - (board ? 0 : 2); s < s1 + (board ? 0 : 2) + 0.01; s += step) { const p = D.pathPos(Math.min(D.TOTAL_M, Math.max(0, s)), {}); pt.push(new THREE.Vector3(p.x, p.y + (board ? 0.34 : 0.04), p.z)); }
+    const ov = board ? 0 : s1 - s0 < 30 ? 8 : 2;                    // a short bridge reaches well past the mapped channel, which is never drawn to the metre
+    for (let s = s0 - ov; s < s1 + ov + 0.01; s += step) { const p = D.pathPos(Math.min(D.TOTAL_M, Math.max(0, s)), {}); pt.push(new THREE.Vector3(p.x, p.y + (board ? 0.34 : 0.04), p.z)); }
     const o = pt[0].clone(); G.position.copy(o); for (const p of pt) p.sub(o);
     // lay a box along each stretch of the deck: side = metres to the right, y = above the deck
     const M = new THREE.Matrix4(), mk = (a, c, side, y) => { const f = c.clone().sub(a), L = f.length(); f.normalize(); const r = new THREE.Vector3().crossVectors(f, up).normalize(), u = new THREE.Vector3().crossVectors(r, f), q = a.clone().add(c).multiplyScalar(0.5).addScaledVector(r, side).addScaledVector(u, y); return [M.clone().makeBasis(r, u, f.clone().negate()).setPosition(q), L, r]; };

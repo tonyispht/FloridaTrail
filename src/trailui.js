@@ -7,10 +7,11 @@ import { gearSheet } from './gearui.js';
 import * as C from './culture.js';
 import { itinerary, toCSV } from './planner.js';
 import { bear, cooler, post, patch, blowdown } from './critters.js';
-import { gator, coiled } from './fauna.js';
+import { SURF } from './surf.js';
+import { gator, gatorLegs, coiled, slither } from './fauna.js';
 import { makeMoments, MOMENTS, wild } from './moments.js';
 import { hiker } from './people/crowd.js';
-import { groundH } from './world.js';
+import { groundH, waterAt } from './world.js';
 import { clamp, PREVIEW, BACKEND, KEYX } from './util.js';
 import { TOWNS, PRICE } from './towns.js';
 import { fktLook } from './people/looks.js';
@@ -33,6 +34,8 @@ const LEVEL = ['limited resupply', 'partial resupply', 'full resupply'], FOOD_CA
 const SKIP_CALM = new Set(['bear', 'gator', 'fork', 'snake']);
 const STANDOFF = { town: 11, hiker: 3.2, magic: 3.4, fork: 4.5, bear: 12, gator: 8.5, piece: 8, snake: 4.2, forage: 2.6, crew: 5 };
 
+// on the ground, or on the water where it is deep enough: snakes float on top, alligators with their backs out
+const topH = (x, z, o) => { const g = groundH(x, z); if (!o.userData.snake && !o.userData.gator) return g; const w = SURF.at?.(x, z), k = o.userData.gator ? 0.2 : 0; return w && w.depth > k + 0.03 ? Math.max(g, w.y - k + 0.004) : g; };
 export function createTrail(G) {
   const { D, scene } = G, MI = D.MI, TOTAL = D.META.total;
   const towns = L.towns.map(([m, name, level]) => ({ kind: 'town', m, name, level }));
@@ -551,14 +554,15 @@ ${BACKEND ? `
     const len = Math.hypot(b.x - a.x, b.z - a.z) || 1, d = dir(), fx = (b.x - a.x) / len * d, fz = (b.z - a.z) / len * d, p = D.pathPos(e.s, {});
     const put = (o, side, along = 0, turn = 0) => {
       const x = p.x - fz * side + fx * along, z = p.z + fx * side + fz * along;
-      o.position.set(x, groundH(x, z), z); o.rotation.y = Math.atan2(-fx, -fz) + turn; scene.add(o); g.push({ o, x, z, rx: -fz, rz: fx, fx, fz });
+      o.position.set(x, topH(x, z, o), z); o.rotation.y = Math.atan2(-fx, -fz) + turn; scene.add(o); g.push({ o, x, z, rx: -fz, rz: fx, fx, fz });
     };
     if (e.kind === 'hiker') { const h = C.HIKERS[Math.floor(e.pick * C.HIKERS.length)], p = hiker(h.id); p.group.userData.person = p; put(p.group, 0.75, 0, 0.25); }
     if (e.kind === 'magic') put(cooler(), 1.3, 0, -0.35);
     if (e.kind === 'fork') { const l = e.pick < 0.5; put(post(l ? 0xf2590c : 0x2b63c4), -1.05); put(post(l ? 0x2b63c4 : 0xf2590c), 1.05); }
     if (e.kind === 'bear') put(bear(), 0.3, 0, 0.55);
     if (e.kind === 'gator') { const q = gator(2.3 + e.pick * 1.3, e.pick < 0.35); q.userData.gator.u.uAmp.value = 0.05; put(q, 0.1, 0, Math.PI / 2 - 0.3); }
-    if (e.kind === 'snake') { const sn = coiled(e.sp || 'diamondback'); sn.scale.setScalar(1.25); put(sn, -0.3, 0.3, 0.1); G.rattle(e.sp !== 'cottonmouth'); }
+    if (e.kind === 'snake') { const swim = waterAt(p.x + fz * 0.3 + fx * 0.3, p.z - fx * 0.3 + fz * 0.3).depth > 0.05, sn = swim ? slither(e.sp || 'cottonmouth') : coiled(e.sp || 'diamondback'); sn.scale.setScalar(1.25); put(sn, -0.3, 0.3, swim ? 1.2 : 0.1);      // in the swamp it lies stretched out on top of the water
+      G.rattle(e.sp !== 'cottonmouth'); }
     if (e.kind === 'forage') { put(patch(e.food), 1.55, 0); put(patch(e.food), 2.6, 1.1, 1); }
     if (e.kind === 'crew') { put(blowdown(), 0.4, 0); for (const [id, al, t] of [[8, 1.25, 0], [9, -1.25, Math.PI]]) { const p = hiker(id); p.group.userData.person = p; put(p.group, -0.5, al, t); } }
     return { g, leaving: 0 };
@@ -579,15 +583,15 @@ ${BACKEND ? `
       if (!o) continue;
       for (const { o: m, rx, rz, fx, fz } of o.g) {
         if (o.leaving && m.userData.person) {                    // a friend heads on up the trail
-          const v = 1.35 * (G.pace?.() || 1); m.position.x += fx * dt * v; m.position.z += fz * dt * v; m.position.y = groundH(m.position.x, m.position.z);
+          const v = 1.35 * (G.pace?.() || 1); m.position.x += fx * dt * v; m.position.z += fz * dt * v; m.position.y = topH(m.position.x, m.position.z, m);
           m.rotation.y = Math.atan2(fx, fz); m.userData.person.update(dt, { speed: v, load: 0.3 }); continue;
         }
         if (o.leaving) {                                        // the animal walks off into the woods
-          const lv = m.userData.snake ? 1.1 : 3.2; m.position.x += rx * dt * lv; m.position.z += rz * dt * lv; m.position.y = groundH(m.position.x, m.position.z);
+          const lv = m.userData.snake ? 1.1 : 3.2; m.position.x += rx * dt * lv; m.position.z += rz * dt * lv; m.position.y = topH(m.position.x, m.position.z, m); if (m.userData.snake?.u?.uPhs) m.userData.snake.u.uPhs.value += dt * 9;
           m.rotation.y = Math.atan2(rx, rz);
         }
         if (m.userData.beast) m.userData.beast.update(dt, { speed: o.leaving ? 3.2 : 0, graze: !o.leaving && Math.sin(t * 0.33 + e.s) > 0.1 ? 0.9 : 0, alert: 0.5, lookY: Math.sin(t * 0.5) * 0.7 }, Math.abs(e.s - s));
-        if (m.userData.gator) { const u = m.userData.gator.u; u.uPhs.value += dt * (o.leaving ? 7 : 0.4); u.uAmp.value = o.leaving ? 0.13 : 0.03; }
+        if (m.userData.gator) { gatorLegs(m, o.leaving ? 1.3 : 0, dt); const u = m.userData.gator.u; u.uPhs.value += dt * (o.leaving ? 7 : 0.4); u.uAmp.value = o.leaving ? 0.13 : 0.03; }
         if (m.userData.tail) m.userData.tail.rotation.z = Math.sin(t * 70) * 0.35;
         if (m.userData.head) m.userData.head.rotation.x = Math.sin(t * 0.8) * 0.18 + 0.08;
         if (m.userData.person) m.userData.person.update(dt, { speed: 0, talk: Math.abs(e.s - s) < 8 && !!S().met });
