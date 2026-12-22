@@ -21,8 +21,8 @@ export function buildShoals(scene, waterAt) {
     if (!/uniform float uTime/.test(sh.vertexShader)) sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader;
     sh.fragmentShader = 'varying vec4 vS;\n' + sh.fragmentShader.replace('#include <color_fragment>', `
       { vec2 f = vec2(vS.x - uTime*2.6, vS.y); float n = cs_n(f*vec2(0.55,1.5))*0.55 + cs_n(f*vec2(1.6,4.2) + 7.0)*0.45, n2 = cs_n(vec2(vS.x*0.9 - uTime*4.2, vS.y*2.6));
-        float w = smoothstep(0.72 - vS.z*0.60, 0.92 - vS.z*0.50, n*0.7 + n2*0.3), streak = smoothstep(0.68, 0.9, cs_n(f*vec2(0.10,2.3)+3.0))*smoothstep(0.35,0.6,cs_n(f*vec2(0.5,3.0)))*0.55, a = max(w*(0.12+0.88*vS.z), streak)*(1.0 - smoothstep(0.86, 1.0, vS.w));
-        diffuseColor.rgb = mix(vec3(0.20,0.115,0.045), vec3(0.70,0.60,0.45), smoothstep(0.35, 0.95, w*0.75 + n2*0.35)); diffuseColor.a = clamp(a, 0.0, 0.96); if (diffuseColor.a < 0.02) discard; }`);
+        float w = smoothstep(0.72 - vS.z*0.60, 0.92 - vS.z*0.50, n*0.7 + n2*0.3), streak = smoothstep(0.6, 0.95, cs_n(f*vec2(0.30,1.5)+3.0))*smoothstep(0.45,0.75,cs_n(f*vec2(1.3,2.2)))*0.30, a = max(w*(0.12+0.88*vS.z), streak)*(1.0 - smoothstep(0.86, 1.0, vS.w));
+        diffuseColor.rgb = mix(vec3(0.20,0.115,0.045), vec3(0.60,0.50,0.36), smoothstep(0.35, 0.95, w*0.75 + n2*0.35)); a *= 0.12 + 0.88*smoothstep(0.34, 0.62, cs_n(f*vec2(4.5,8.0))*0.55 + cs_n(f*vec2(13.0,19.0)+5.0)*0.45); diffuseColor.rgb *= 0.72 + 0.4*cs_n(f*vec2(9.0,14.0)); diffuseColor.a = clamp(a, 0.0, 0.92); if (diffuseColor.a < 0.02) discard; }`);
   });
   const mesh = new THREE.Mesh(g, m); mesh.renderOrder = 3; mesh.receiveShadow = true; G.add(mesh);
   const K = new Kit(617), R = rng(617); for (const l of LEDGE) for (let k = 0; k < 9; k++) {                                // the shelves themselves, dark and wet, breaking the surface
