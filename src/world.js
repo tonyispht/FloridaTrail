@@ -137,8 +137,8 @@ export function habXZ(x, z) { const f = D.habFine(D.latOf(z), D.lonOf(x)); if (f
 /* ---------- vertex colouring shared by distant terrain ---------- */
 const COL = new THREE.Color();
 const FARC = {}; for (const [n, c] of Object.entries({ cypress: [0.075, 0.095, 0.045, 1], swamp: [0.04, 0.085, 0.025, 1], marsh: [0.17, 0.155, 0.06, 0.05], wetprairie: [0.13, 0.14, 0.05, 0.05], wetflat: [0.065, 0.105, 0.035, 0.7], flatwoods: [0.055, 0.1, 0.035, 0.75], dryprairie: [0.15, 0.145, 0.055, 0.08], sandhill: [0.085, 0.115, 0.045, 0.6], scrub: [0.06, 0.095, 0.045, 0.8], hammock: [0.032, 0.085, 0.02, 1], dune: [0.5, 0.48, 0.42, 0], saltmarsh: [0.16, 0.13, 0.055, 0], water: [0.02, 0.045, 0.05, -2], pasture: [0.11, 0.155, 0.045, 0.05], urban: [0.09, 0.115, 0.055, 0.5], plantation: [0.045, 0.09, 0.032, 0.95], shrubwet: [0.06, 0.095, 0.035, 0.7], mangrove: [0.035, 0.085, 0.025, 0.8], pondgrass: [0.21, 0.165, 0.08, 0.02], shallows: [0.05, 0.065, 0.045, -1] })) FARC[H[n]] = c;
-function farColor(out, x, z, sea) {
-  const h = habXZ(x, z), c = FARC[h] || FARC[H.flatwoods], v = 0.8 + noise2(x * 0.0021, z * 0.0021) * 0.25 + noise2(x * 0.009, z * 0.009) * 0.2;
+function farColor(out, x, z, sea, far) {      // far: the land beyond a mile or so needs no pond outlines
+  const h = far ? D.habRaw(D.latOf(z), D.lonOf(x)) || H.flatwoods : habXZ(x, z), c = FARC[h] || FARC[H.flatwoods], v = 0.8 + noise2(x * 0.0021, z * 0.0021) * 0.25 + noise2(x * 0.009, z * 0.009) * 0.2;
   if (c[3] < -1) { sea ? out.setRGB(0.012, 0.13, 0.15) : out.setRGB(0.018, 0.036, 0.04); return { c: out, f: -2, h }; }
   return { c: out.setRGB(c[0] * v, c[1] * v, c[2] * v), f: c[3], h };
 }
@@ -287,6 +287,13 @@ export class World {
     this.midC = null; this.farC = null; this.camKey = null; this.shKey = null;
   }
 
+  // the ground changed only at these spots (a camp, a creek, a road or a landmark came or went): rebuild just the pieces they touch.
+  // The land further out is left alone: rebuilding all of it on every about-face froze the game for a moment
+  refresh(list) {
+    if (!list?.length) return; let far = false; const L = []; for (const p of list) { if (!isFinite(p.x) || !isFinite(p.z)) continue; if (p.carve) far = true; L.push([p.x, p.z, p.reach ?? (p.carve ? 150 : Math.max(p.r > 0 ? p.r : 0, p.shape && !(p.r > 0) ? 60 : 0) + 9)]); }
+    for (const [id, c] of this.chunks) { const x0 = c.cx * CH - 2, z0 = c.cz * CH - 2, w = CH + 4; if (L.some(([x, z, r]) => { const dx = Math.max(x0 - x, 0, x - x0 - w), dz = Math.max(z0 - z, 0, z - z0 - w); return dx * dx + dz * dz < r * r; })) { this.drop(c); this.chunks.delete(id); } }
+    if (far) this.midC = null; this.dirty = true;
+  }
   reset() {
     for (const c of this.chunks.values()) this.drop(c);
     this.chunks.clear(); this.queue = []; this.midC = this.farC = null; this.dirty = true;
@@ -632,7 +639,7 @@ export class World {
       const lat = D.latOf(z), lon = D.lonOf(x), d = Math.hypot(ox, oz);
       let h = D.trueY(d < 2000 ? D.demNear(lat, lon) : D.demFar(lat, lon)); if (farBed.fn) h = farBed.fn(x, z, h);
       P[k * 3] = x; P[k * 3 + 1] = D.rY(Math.max(h, 0)) - d * d / 12.8e6 - 2; P[k * 3 + 2] = z;     // earth curvature
-      const { c, f } = farColor(COL, x, z, sandy(this.playerMile));
+      const { c, f } = farColor(COL, x, z, sandy(this.playerMile), d > 1500);
       C[k * 3] = c.r; C[k * 3 + 1] = c.g; C[k * 3 + 2] = c.b; F[k] = f;
     }
     gridNormals(g, n);

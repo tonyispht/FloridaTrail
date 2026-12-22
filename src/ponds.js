@@ -17,14 +17,24 @@ export function sdf(q, x, z) {
   let d = 1e12, inn = false; for (const p of q.r) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const ax = p[j], az = p[j + 1], bx = p[i], bz = p[i + 1], ex = bx - ax, ez = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1))), u = ax + ex * t - x, v = az + ez * t - z; d = Math.min(d, u * u + v * v); if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inn = !inn; }
   return inn ? -Math.sqrt(d) : Math.sqrt(d);
 }
+// one tile of distances to a set of outlines: only the edges near the tile are measured, and inside or outside is read off along each row
+function fill(D, I, L, all, x0, z0) {
+  const xs = []; for (const q of L) {
+    const id = all.indexOf(q), E = []; for (const p of q.r) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const ax = p[j], az = p[j + 1], bx = p[i], bz = p[i + 1]; if (Math.min(ax, bx) < x0 + SPAN + FAR && Math.max(ax, bx) > x0 - FAR && Math.min(az, bz) < z0 + SPAN + FAR && Math.max(az, bz) > z0 - FAR) E.push(ax, az, bx - ax, bz - az, 1 / ((bx - ax) ** 2 + (bz - az) ** 2 || 1)); }
+    for (let b = 0; b < N; b++) {
+      const z = z0 + b * CELL; xs.length = 0; for (const p of q.r) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const az = p[j + 1], bz = p[i + 1]; if ((az > z) !== (bz > z)) xs.push((p[i] - p[j]) * (z - az) / (bz - az) + p[j]); }
+      for (let a = 0; a < N; a++) { const x = x0 + a * CELL, k = b * N + a; let d = FAR * FAR, inn = false; for (let e = 0; e < E.length; e += 5) { const px = x - E[e], pz = z - E[e + 1], u = (px * E[e + 2] + pz * E[e + 3]) * E[e + 4], v = u < 0 ? 0 : u > 1 ? 1 : u, dx = px - E[e + 2] * v, dz = pz - E[e + 3] * v, m = dx * dx + dz * dz; if (m < d) d = m; } for (const c of xs) if (c > x) inn = !inn; const s = inn ? -Math.sqrt(d) : Math.sqrt(d); if (s < D[k]) { D[k] = s; I[k] = id; } }
+    }
+  }
+}
 const tiles = new Map(), NONE = { none: true };
 function tile(i, j) {
   const id = i * 8192 + j; let t = tiles.get(id); if (t) return t; const x0 = i * SPAN, z0 = j * SPAN, hit = (L) => L.filter((q) => q.x0 < x0 + SPAN + FAR && q.x1 > x0 - FAR && q.z0 < z0 + SPAN + FAR && q.z1 > z0 - FAR), w = hit(W), g = hit(G);
   if (!w.length && !g.length) t = NONE; else {
     t = { w: new Float32Array(N * N).fill(FAR), g: new Float32Array(N * N).fill(FAR), wi: new Int16Array(N * N).fill(-1), gi: new Int16Array(N * N).fill(-1) };
-    for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) { const k = b * N + a, x = x0 + a * CELL, z = z0 + b * CELL; for (const q of w) { const d = sdf(q, x, z); if (d < t.w[k]) { t.w[k] = d; t.wi[k] = W.indexOf(q); } } for (const q of g) { const d = sdf(q, x, z); if (d < t.g[k]) { t.g[k] = d; t.gi[k] = G.indexOf(q); } } }
+fill(t.w, t.wi, w, W, x0, z0); fill(t.g, t.gi, g, G, x0, z0);
   }
-  if (tiles.size > 700) tiles.clear(); tiles.set(id, t); return t;
+  if (tiles.size > 2500) tiles.clear(); tiles.set(id, t); return t;
 }
 // how the water level and the kind of a hollow are found out the first time somebody comes near: { dem(lat, lon), hab(lat, lon) }
 export const ASK = { dem: null, hab: null };

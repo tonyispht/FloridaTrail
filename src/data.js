@@ -79,7 +79,7 @@ export function habFine(lat, lon) {
   const p = pondAt(lat, lon); if (!p) return habRaw(lat, lon); if (p.river) return p.sd < 0 ? 13 : 10; if (p.sd < 0) return p.sd > (p.hid ? -9 : -7) ? 20 : 13; if (p.gd < 0 && !p.wood) return 19;
   const h = habRaw(lat, lon); return !p.wood && (h === 3 || h === 4 || (h === 13 && p.sd < 60)) ? 9 : h;
 }
-function habRaw(lat, lon) {
+export function habRaw(lat, lon) {
   let i = HAB.i(Math.floor(lon / HAB.dlon), Math.floor(lat / HAB.dlat)); if (i >= 0) return HAB.c[i];
   i = FARHAB.i(Math.floor(lon / FARHAB.dlon), Math.floor(lat / FARHAB.dlat)); return i >= 0 ? FARHAB.c[i] : 13;
 }

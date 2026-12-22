@@ -160,7 +160,7 @@ export function makeRoads({ scene, D, groundH, world, getS, getDir, crossText, h
     K.build(mats(), group); scene.add(group);
     const bank = { x: p.x, z: p.z, shape(x, z, h) { const dx = x - p.x, dz = z - p.z, u = Math.abs(dx * rx + dz * rz), v = Math.abs(dx * tx + dz * tz); if (u > HALF + 20 || v > 42 || u < 24) return h; const top = deckY - 0.7, k = SMOOTH(26, 42, u) * (1 - SMOOTH(18, 36, v)) * (1 - SMOOTH(HALF - 20, HALF + 16, u)); return h + Math.max(0, top - h) * k; } };
     added.push({ x: p.x, z: p.z, y: p.y, r: 6, road: true }); for (let u = -HALF; u <= HALF; u += 9) for (const v of [-14, 0, 14]) added.push({ x: p.x + rx * u + tx * v, z: p.z + rz * u + tz * v, y: p.y, r: 9, clear: true });
-    added.push(bank); for (const q of added) pads.push(q); world.reset(); const P = D.pathPos(getS(), {}); world.update(P.x, P.z, getS(), 1); world.update(P.x, P.z, getS(), 25); world.compose(P.x, P.z);
+    added.push(bank); bank.reach = HALF + 45; for (const q of added) pads.push(q); world.refresh(added); const P = D.pathPos(getS(), {}); world.update(P.x, P.z, getS(), 1); world.update(P.x, P.z, getS(), 25); world.compose(P.x, P.z);
     const curve = new THREE.LineCurve3(new THREE.Vector3(p.x - rx * HALF, deckY + 0.32, p.z - rz * HALF), new THREE.Vector3(p.x + rx * HALF, deckY + 0.32, p.z + rz * HALF)), none = new THREE.Mesh(new THREE.BufferGeometry());
     return { mesh: none, post: new THREE.Group(), added, depot: null, bgroup: group, real: true, over: deckY + 0.32, cars: [], next: 0.5, p, curve, len: HALF * 2 };
   }
@@ -226,7 +226,7 @@ export function makeRoads({ scene, D, groundH, world, getS, getDir, crossText, h
       if (nb) KB.build(mats(), bgroup); scene.add(bgroup);
     }
     for (const q of added) pads.push(q);
-    world.reset();
+    world.refresh(added);
     const P = D.pathPos(getS(), {}); world.update(P.x, P.z, getS(), 1); world.update(P.x, P.z, getS(), 25); world.compose(P.x, P.z);
     // road surface: a ribbon along the curve that fades out at both far ends (it goes round a bend out of sight)
     const pos = [], uv = [], nor = [], col = [], idx = []; let run = 0;
