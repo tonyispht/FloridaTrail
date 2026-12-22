@@ -33,14 +33,8 @@ export function sun(date, lat, lon = -81.5) {
 /* ---------- weather and season ---------- */
 const HIGHS = [71, 74, 78, 83, 88, 90, 91, 91, 89, 84, 78, 73], NORTH = [3.3, 3.1, 2.3, 1.4, 0.7, 0, 0, 0, 0.3, 1.3, 2.4, 3.1];      // normal highs near Orlando, °F, and how many degrees cooler each degree of latitude north is
 const month = (A, date) => { const x = (dayOfYear(date) - 15) / 30.44, i = Math.floor(x + 12) % 12, t = x - Math.floor(x); return A[i] * (1 - t) + A[(i + 1) % 12] * t; };
-const roll = (n) => { const v = Math.sin(n * 91.7 + 3.1) * 43758.5453; return v - Math.floor(v); };
-// winter cold fronts: one every week or so, two sharp days and a slow recovery
-export function front(date) {
-  const n = dayOfYear(date), win = clamp((75 - n) / 30) + clamp((n - 305) / 30), k = Math.floor(n / 8), at = roll(k) * 4, d = n - k * 8 - at;
-  return Math.min(1, win) * (d >= 0 && d < 4.5 ? (0.45 + 0.55 * roll(k + 40)) * (1 - d / 5) : 0);
-}
 export function temperature(date, lat, eleM, hour = 12, rain = 0) {
-  return month(HIGHS, date) - (lat - 28.5) * month(NORTH, date) - 10.5 + 10.5 * Math.cos((hour - 15) / 24 * 2 * Math.PI) - rain * 5 - 22 * front(date);
+  return month(HIGHS, date) - (lat - 28.5) * month(NORTH, date) - 10.5 + 10.5 * Math.cos((hour - 15) / 24 * 2 * Math.PI) - rain * 5;      // cold fronts: weather.js (air)
 }
 // 0..1 amounts. Only the cypress, red maple and turkey oak drop their leaves here; pines, palms, live oaks and bays stay green all year
 export function season(date, lat) {
