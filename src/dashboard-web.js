@@ -2,7 +2,7 @@
 // It draws the same screen as the in-game dashboard (dashboard.js) and uses the same adminKey in localStorage.
 // The worker checks the key on every request. This page never counts as a visit or a player.
 import { openDashboard } from './dashboard.js';
-const API = 'https://ai-showcase-api.tonyispht.workers.dev', SITE = 'florida';
+const API = 'https://florida-trail.tonyispht.workers.dev', SITE = 'florida';
 const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const drop = (k) => { try { localStorage.removeItem(k); } catch {} };

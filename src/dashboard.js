@@ -136,7 +136,7 @@ export function openDashboard(ctx) {
       ['Longest session', dur(d.spans.today.max_ms), dur(d.spans.week.max_ms), dur(d.spans.month.max_ms), dur(d.spans.all.max_ms)],
     ];
     const progMax = Math.max(...d.progress.map((p) => p.n), 1);
-    const prog = d.progress.map((p) => `<div class="row"><span>mile ${p.from}${p.from === 2100 ? '+' : `-${p.from + 99}`}</span><div><i style="width:${p.n ? Math.max(2, (p.n / progMax) * 100) : 0}%"></i></div><em>${n0(p.n)}</em></div>`).join('');
+    const prog = d.progress.map((p) => `<div class="row"><span>mile ${p.from}${p.from === 1100 ? '+' : `-${p.from + 99}`}</span><div><i style="width:${p.n ? Math.max(2, (p.n / progMax) * 100) : 0}%"></i></div><em>${n0(p.n)}</em></div>`).join('');
     document.getElementById('odBody').innerHTML = `
       <div class="tiles">
         <div class="tile live"><b>${live.length}</b><span>🟢 online right now</span></div>

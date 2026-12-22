@@ -86,6 +86,7 @@ export function groundH(x, z, info) {
     base += n.c * (1 - (kind === 5 || dikeAt(mi, kind) ? smooth(20, 70, d) : smooth(10, 150, d)));
     if (dikeAt(mi, kind)) base -= 5.2 * smooth(4.5, 27, d); else if (kind === 5) base -= 2.7 * smooth(3.4, 12, d);      // a levee stands above the country it holds back
   }
+  const ns = n ? n.s : -1;      // (kept: a pad's shape may call nearest() too, which reuses the same object)
   const over = brg && brg[2] !== 'board', K = D.shoreAt(lat, lon, WETD); let sd = K.sd, wl = K.wl, dv = K.v * flood.k;
   // the made width beside the hiker: a road lies to the right of the shoulder you walk
   const hw = kind === 0 || kind === 6 ? 0.6 : kind === 2 ? (side > 0 ? 9.6 : 2.4) : kind === 5 ? 3 : kind === 1 ? 2.6 : 2.2;
@@ -122,7 +123,7 @@ export function groundH(x, z, info) {
     const q = Math.hypot(x - p.x, z - p.z);
     if (q < p.r + 7) h = lerp(p.y, h, smooth(p.r, p.r + 7, q));
   }
-  if (info) { info.d = d; info.side = side; info.s = n ? n.s : -1; info.y = ny; info.w = w; info.k = over ? 0 : kind; info.sd = sd; info.dv = dv; info.b = brg; }
+  if (info) { info.d = d; info.side = side; info.s = ns; info.y = ny; info.w = w; info.k = over ? 0 : kind; info.sd = sd; info.dv = dv; info.b = brg; }
   return h;
 }
 const WI = {};
@@ -216,6 +217,9 @@ function flush(l) {
 }
 const V3 = new THREE.Vector3(), M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), P3 = new THREE.Vector3(), S3 = new THREE.Vector3();
 
+const TRUNKS = Object.fromEntries(['oak', 'maple', 'beech', 'hemlock', 'whitepine', 'pitchpine', 'tallspruce', 'birch'].map((n) => [n, 1]));
+function trunkR(v) { const a = []; const P = v.lods[0][0].geo.attributes.position; for (let i = 0; i < P.count; i++) if (P.getY(i) > 0.9 && P.getY(i) < 2.6) a.push(Math.hypot(P.getX(i), P.getZ(i))); a.sort((x, y) => x - y); return a.length > 6 ? a[Math.floor(a.length * 0.3)] : 0; }
+
 export class World {
   constructor(scene, farScene, T, renderer, quality) {
     this.scene = scene; this.farScene = farScene;
@@ -289,6 +293,17 @@ export class World {
     this.leafShade = shade; this.shKey = null;
   }
   setQuality(q) { this.q = QUALITY[q]; ATM.uLodK.value = this.q.lod; ATM.uDet.value = this.q.det; ATM.uShR.value = this.q.shadowExt || 32; this.reset(); }
+  // Is this piece of drawn ground still what the ground is? (a road, creek or shelter may have come or gone since it was made)
+  stale(c) {
+    const a = c.mesh.geometry.attributes.position.array, n = Math.round(Math.sqrt(a.length / 3)), h = n >> 1; meshing = true;
+    try { for (const k of [0, n - 1, n * (n - 1), n * n - 1, h * n + h, h, h * n, h * n + n - 1, n * (n - 1) + h]) if (Math.abs(groundH(a[k * 3], a[k * 3 + 2]) - a[k * 3 + 1]) > 0.2) return true; } finally { meshing = false; } return false;
+  }
+  // the pieces round the hiker are checked all the time, the others in turn; a stale one is swapped in one go, so nothing blinks
+  verify(px, pz, busy) {
+    const all = [...this.chunks.entries()]; if (!all.length) return; this.vi = ((this.vi || 0) + 1) % 1e6;
+    const close = all.filter(([, c]) => Math.abs((c.cx + 0.5) * CH - px) < CH * 1.6 && Math.abs((c.cz + 0.5) * CH - pz) < CH * 1.6), pickd = busy ? [] : [all[this.vi % all.length]]; if (close.length) pickd.push(close[this.vi % close.length]);
+    for (const [id, c] of pickd) if (this.chunks.get(id) === c && this.stale(c)) { this.drop(c); this.chunks.set(id, this.buildChunk(c.cx, c.cz)); this.dirty = true; this.fixed = (this.fixed || 0) + 1; for (const [id2, c2] of close) if (c2 !== c && this.chunks.get(id2) === c2 && this.stale(c2)) { this.drop(c2); this.chunks.set(id2, this.buildChunk(c2.cx, c2.cz)); } break; }
+  }
   drop(c) { if (c.water) { this.scene.remove(c.water); c.water.geometry.dispose(); } if (c.mesh) { this.scene.remove(c.mesh); c.mesh.geometry.dispose(); } }
 
   // cleared viewpoints at the Park Service's official vistas
@@ -312,6 +327,17 @@ export class World {
       if ((b - v.L + 360) % 360 <= span) return true;
     }
     return false;
+  }
+
+  // the height of the ground as drawn (flat triangles between the grid points), for things so small that a few centimetres matter
+  drawnH(x, z) {
+    const cx = Math.floor(x / CH), cz = Math.floor(z / CH), c = this.chunks.get(cx + ',' + cz); if (!c || onRoad(x, z)) return groundH(x, z); const P = c.mesh.geometry.attributes.position.array, n = Math.round(Math.sqrt(P.length / 3)), u = (x / CH - cx) * (n - 1), v = (z / CH - cz) * (n - 1), i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v)), a = u - i, b = v - j, y = (q, r) => P[((j + r) * n + i + q) * 3 + 1];
+    return a + b < 1 ? y(0, 0) + (y(1, 0) - y(0, 0)) * a + (y(0, 1) - y(0, 0)) * b : y(1, 1) + (y(0, 1) - y(1, 1)) * (1 - a) + (y(1, 0) - y(1, 1)) * (1 - b);
+  }
+  // a tree trunk within r metres: { x, z, y, r } with r its radius at a squirrel's height
+  trunkNear(x, z, r, seed = 0) {
+    const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const w = TRUNKS[p.k.name]; if (!w) continue; for (let i = 0; i < p.n; i++) { const d = Math.hypot(p.w[i * 6] - x, p.w[i * 6 + 2] - z); if (d < r && d > 0.8) L.push([d, p, i]); } } }
+    if (!L.length) return null; L.sort((a, b) => a[0] - b[0]); const [d, p, i] = L[Math.min(L.length - 1, seed)], k = p.k; k.tr ??= trunkR(this.species[k.name].v[k.v]); return k.tr ? { x: p.w[i * 6], z: p.w[i * 6 + 2], y: p.m[i * 16 + 13], r: k.tr * p.w[i * 6 + 4], h: k.h * p.w[i * 6 + 5], d } : null;
   }
 
   buildChunk(cx, cz) { meshing = true; try { return this.buildChunk0(cx, cz); } finally { meshing = false; } }
@@ -609,6 +635,7 @@ export class World {
     if (!this.farC) this.buildFar(px, pz);
     uGndR.value = this.q.ground;
     uNorth.value = 0.35;
+    this.verify(px, pz, want.length > 0);
     if (this.dirty) { this.compose(); this.dirty = false; }
     return Math.max(0, want.length - budget) + (did ? 0 : 0);
   }

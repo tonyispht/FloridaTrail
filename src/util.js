@@ -4,9 +4,8 @@
 export const PREVIEW = __PREVIEW__, BASE = PREVIEW ? '../' : '', KEYX = PREVIEW ? '-preview' : '';
 // a file next to the game, stamped with the version of the whole set so a new page never mixes with old files
 export const file = (path) => `${BASE}${path}?v=${__ASSETS__}`;
-// The leaderboard, visitor counts, statistics and shared trail need a small server. Florida has none of its own yet, so they are switched off:
-// nothing is ever posted to the Appalachian Trail game's leaderboard or counters. Set this to true once a 'florida' site exists there (see README).
-export const BACKEND = false;
+// The leaderboard, visitor counts, statistics and shared trail run on this game's own Cloudflare Worker, "florida-trail" (worker/). false switches them all off.
+export const BACKEND = true;
 export function rng(seed) {
   let a = seed >>> 0;
   return () => {

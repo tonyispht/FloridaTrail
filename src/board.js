@@ -2,7 +2,7 @@ import { PREVIEW } from './util.js';
 // Public leaderboard: every hiker who has walked a little is listed automatically by trail name, with their best mile.
 // The same worker as the visitor counter. A player can hide themselves with one switch; the owner can remove any row.
 // The owner's own browser (adminKey saved), bots, ?test and ?trailer never post.
-const API = 'https://ai-showcase-api.tonyispht.workers.dev', SITE = 'florida';
+const API = 'https://florida-trail.tonyispht.workers.dev', SITE = 'florida';
 const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2));

@@ -7,6 +7,8 @@ import { makeTextures, loadPhoto, loadAmbient, loadGenerated } from './textures.
 import { loadScans } from './flora.js';
 import * as BUILD from './build.js';
 import { makeHikers } from './hikers.js';
+import { Critter, KINDS } from './menagerie.js';
+import { isOwner } from './net.js';
 import { startOffline, showOffline } from './offline.js';
 import * as BEAST from './beast.js';
 const { loadTown } = BUILD; startOffline(/[?&#](test|trailer)/.test(location.href));
@@ -21,6 +23,7 @@ import { makeLakes } from './lakes.js';
 import { makeBridges } from './bridges.js';
 import { makeWildlife } from './wildlife.js';
 import { makeFauna } from './fauna.js';
+import { makeSmallWild } from './smallwild.js';
 import { makeAudio } from './audio.js';
 import { statsHTML, estimates, fmtHours } from './stats.js';
 import * as J from './journey.js';
@@ -68,7 +71,7 @@ const fresh = () => ({ said: [], s: 0, hiked: 0, walkSec: 0, hikerSec: 0, restSe
 let S = fresh(), started = false, townScene = null, townWalk = null;
 const tcam = { zoom: 1, px: 0, pz: 0 };                       // free camera outside a shop: zoom and pan
 const inTown = () => !!townScene && mode !== 'hike' && !townWalk && !bathSpot;
-const cfg = { pace: 1, hs: 1, autoQ: true, quality: matchMedia('(pointer: coarse)').matches ? 'med' : 'high', weather: 'auto', dayLen: 24, hpd: 8, view: 'third', camDist: 2.7, cine: 0, cineV: 2 };
+const cfg = { pace: 1, hs: 1, autoQ: true, quality: matchMedia('(pointer: coarse)').matches ? 'med' : 'high', weather: 'auto', dayLen: 24, hpd: 8, view: 'third', camDist: 4, cine: 0, cineV: 2 };
 let hadQuality = false;
 try {
   const v = JSON.parse(localStorage.getItem('ft-hike-v1' + KEYX) || (PREVIEW && localStorage.getItem('ft-hike-v1')) || 'null');
@@ -147,7 +150,7 @@ headlamp.position.set(0.1, 0.12, 0); camera.add(headlamp, headlamp.target); head
 scene.add(camera);
 const post = new Post(renderer);
 const audio = makeAudio();
-let tour = null, world, trail, fx, creeks, lakes, bridges, wildlife, fauna, wade = { depth: 0, y: 0, sd: 99 }, nightNow = 0, sunNow = { rise: 6.1, set: 20.4, high: 0.92 }, tempNow = 60, seasonNow = { bare: 0, fresh: 0, autumn: 0, snow: 0 };
+let tour = null, world, trail, fx, creeks, lakes, bridges, wildlife, smallWild, fauna, wade = { depth: 0, y: 0, sd: 99 }, nightNow = 0, sunNow = { rise: 6.1, set: 20.4, high: 0.92 }, tempNow = 60, seasonNow = { bare: 0, fresh: 0, autumn: 0, snow: 0 };
 
 // drifting motes by day, fireflies by night
 const MOTES = 640, moteGeo = new THREE.BufferGeometry(), motePos = new Float32Array(MOTES * 3);
@@ -226,6 +229,7 @@ function applyQuality() {
 }
 
 /* ---------- player ---------- */
+const CAM_PITCH = -0.38;      // the usual view: from above and behind, looking down the trail (owner's choice)
 let walking = false, yawOff = 0, pitchOff = 0, heading = 0, gradeS = 0, phase = 0, curSpeed = 0, mode = 'title';
 let active = null, pending = null, camp = null, toastT = 0, lastBio = '', hudT = 0, saveT = 0, shadowT = 0;
 const P = new THREE.Vector3(), A = {}, Bp = {};
@@ -282,7 +286,7 @@ function rebase() {
   D.setFrame(S.s); world.reset(); buildPathIndex(S.s); world.setVistas(S.s);
   heading = dirAt(S.s);
   if (ro) { const q = D.pathPos(S.s, {}); roam.x = q.x + ro[0]; roam.z = q.z + ro[1]; heading = roam.yaw; }
-  passers?.reset(); creeks?.reset(); lakes?.reset(); fx?.clear(); wildlife?.clear(); fauna?.restart();
+  passers?.reset(); creeks?.reset(); lakes?.reset(); fx?.clear(); wildlife?.clear(); smallWild?.clear(); fauna?.restart();
 }
 let ambT = 6, ambTalk = [];
 const sites = new Map();
@@ -308,6 +312,7 @@ function ensureShelter() {
 function toast(title, sub = '', secs = 5) { $('toast').innerHTML = title + (sub ? `<small>${sub}</small>` : ''); $('toast').style.opacity = 1; toastT = secs; }
 
 // everything a passing hiker could remark on right now
+const beastSeen = () => { if (KINDS[S.visit.beast]?.g === 'snake') return ['“SNAKE! Snake. Snake snake snake.”', '“Nope. Nope nope nope.”', 'The hiker leaps a full yard sideways.', '“Oh, you’re a pretty one. I’ll just… go around.”'][Math.floor(Math.random() * 4)]; const big = /bear|cub|gator|panther|hog/.test(S.visit.beast), l = big ? ['“Whoa. Easy… easy… I’m just going to back up now.”', '“HEY BEAR! …please.”', '“Nobody at camp is going to believe this.”', 'The hiker freezes, then slowly raises both trekking poles.'] : ['“Oh! Hello, you.”', '“Shh, look, look!”', '“I wish I had my camera out.”', '“Well, aren’t you something.”']; return l[Math.floor(Math.random() * l.length)]; };
 function passerSays(behind = false) {
   const mi = S.s / D.MI, d = dir(), ahead = (list, m, n, max) => { let b = null; for (const q of list) { const g = (m(q) - mi) * d; if (g > 0.3 && g < max && (!b || g < b.d)) b = { name: n(q), d: g }; } return b; }, m = trail.moments.mood();
   return passerLine({ mi, dir: d, hour: S.hour, temp: tempNow, rain: rainA, snow: snowA, fog: fogNow, night: nightNow, bio: lastBio, season: J.seasonName(seasonNow), behind, name: S.name, pet: dog && !S.dogOut ? dogName(S) : '', cat: isCat(S.dog?.kind), done: trail.prog() / D.META.total, ...m,
@@ -316,7 +321,7 @@ function passerSays(behind = false) {
 
 function setWalking(v) {
   walking = v && mode === 'hike';
-  $('walk').textContent = walking ? '⏸ Stop' : '▶ Walk';
+  $('walk').textContent = walking ? '■ Stop' : '▶ Walk';
   $('walk').classList.toggle('stop', walking);
 }
 
@@ -358,10 +363,10 @@ function advance(dt) {
   const d = dir(), g = clamp(D.gradeAt(S.s) * d, -0.45, 0.45);
   const tired = 1 - Math.max(0, 30 - S.energy) / 100;
   const peace = S.mode === 'peaceful', fk = S.type === 'fkt';
-  const base = tobler(g) * tired * (peace ? 1 : U.speedFactor(S)) * (fk ? 1.9 : 1) * (cfg.hs || 1) * (0.94 + 0.12 * legs) * (peace ? 1 : 1 - 0.1 * snowA - 0.3 * blizA) * (peace ? 1 : boozeK() * needK()) * (1 - 0.62 * clamp(wade.depth / 0.75, 0, 1)) * (D.surfaceAt(mile())[1] === 6 ? 0.88 : 1);    // wading a swamp and soft sand are slow; a buzz or a hangover slows you
+  const base = tobler(g) * (beastNow() ? 1.35 : 1) * tired * (peace ? 1 : U.speedFactor(S)) * (fk ? 1.9 : 1) * (cfg.hs || 1) * (0.94 + 0.12 * legs) * (peace ? 1 : 1 - 0.1 * snowA - 0.3 * blizA) * (peace ? 1 : boozeK() * needK()) * (1 - 0.62 * clamp(wade.depth / 0.75, 0, 1)) * (D.surfaceAt(mile())[1] === 6 ? 0.88 : 1);    // wading a swamp and soft sand are slow; a buzz or a hangover slows you
   const runK = running ? clamp(2.5 - Math.max(0, g) * 6 - Math.max(0, -g - 0.15) * 4, 1.35, 2.5) : 1;   // a jog: slower up steep ground and down very steep ground
   curSpeed = base * cfg.pace * runK;
-  const before = S.s, p0 = J.progress(S, mile(), D.META.total), y0 = D.eleAt(S.s), ev = trailerOn ? null : trail.next(curSpeed * dt);
+  const before = S.s, p0 = J.progress(S, mile(), D.META.total), y0 = D.eleAt(S.s), ev = trailerOn || beastNow() ? null : trail.next(curSpeed * dt);
   S.s = clamp(S.s + d * (ev ? ev.go : curSpeed * dt), 0, D.TOTAL_M);
   const moved = Math.abs(S.s - before), dy = D.eleAt(S.s) - y0, miles = moved / D.MI;
   // ground walked twice still takes days: the calendar never runs backwards
@@ -404,7 +409,7 @@ function advance(dt) {
   if (crossed(J.CENTRAL * D.MI)) { S.hour -= d; if (S.hour < 0) { S.hour += 24; S.day = Math.max(1, S.day - 1); } if (S.hour >= 24) { S.hour -= 24; S.day++; } }
   const st = D.stateAt(mile()); if (advance.st && advance.st !== st) { toast('Entering ' + st, `mile ${mile().toFixed(1)}`, 6); trail.note(`Entered ${st}.`); } advance.st = st;
   const at = active ? (S.s - (active.s - 2 * d)) * d : -1;      // metres past the stopping point; a shelter well behind you doesn't stop you
-  if (!trailerOn && active && !S.done[active.data.m] && at >= 0 && at < 30) return arrive();
+  if (!trailerOn && !beastNow() && active && !S.done[active.data.m] && at >= 0 && at < 30) return arrive();
   if (!trailerOn && (d > 0 ? S.s >= D.TOTAL_M : S.s <= 0)) {
     if (!S.back) return finish();
     setWalking(false); toast(d > 0 ? 'Fort Pickens, the end of the trail' : 'Oasis, the end of the trail', 'turn around to keep hiking', 6);
@@ -452,11 +457,12 @@ function roamWalk(dt) {
     const no = p.block?.(x, z, x + fx * 0.6, z + fz * 0.6) || (p.lake && p.avoid(x + fx * 1.2, z + fz * 1.2, 0) && hAt(1.2) < h0 && 'The water gets deep here');
     if (no) { setWalking(false); toast(no, 'turn around or tap ↩ Trail', 3); return; }
   }
+  if (drop1 > 1.4 && drop4 > 6.4 && beastNow()) { setWalking(false); toast('Cliff edge', 'even a bear would stop here', 3); return; }
   if (drop1 > 1.4 && drop4 > 6.4) return startFall(fx, fz, h0);                  // over the edge
   if (slope > 1.7) { setWalking(false); toast('Too steep to climb', 'find another way up', 3); return; }
   const slope6 = (hAt(6) - h0) / 6;                                               // judge the pace by the lie of the land over a few strides, not every bump (the off-trail ground is bumpy)
   const peace = S.mode === 'peaceful', g = clamp(slope6 / D.VEX, -0.3, 0.3), tired = 1 - Math.max(0, 30 - S.energy) / 100;
-  const base = tobler(g) * tired * (peace ? 1 : U.speedFactor(S) * boozeK() * needK()) * (cfg.hs || 1) * 0.88;   // bushwhacking: a little slower than the trail
+  const base = tobler(g) * (beastNow() ? 1.35 : 1) * tired * (peace ? 1 : U.speedFactor(S) * boozeK() * needK()) * (cfg.hs || 1) * 0.88;   // bushwhacking: a little slower than the trail
   const runK = running ? 1.6 : 1;
   curSpeed = base * cfg.pace * runK;
   const step = curSpeed * dt, nx = x + fx * step, nz = z + fz * step, n = nearest(nx, nz, 320);
@@ -702,7 +708,7 @@ function eat(kind, n = 1) {
   if (g[2] && c >= 2 && g[1] >= 7) toast('🌀 ' + GUT_JOKE[Math.floor(Math.random() * GUT_JOKE.length)], 'better know where the next privy is', 6);
 }
 const needK = () => (S.pee > 92 ? 0.93 : 1) * (S.poo > 85 ? 0.82 : 1);          // the urgent shuffle
-function needsTick() {
+function needsTick() { if (beastNow()) return;
   const now = absHour();
   if (S.needT === null || S.needT === undefined) { S.needT = now; S.wLast = S.water; S.fLast = S.food; return; }
   const dh = clamp(now - S.needT, 0, 48); S.needT = now;
@@ -1218,7 +1224,7 @@ document.addEventListener('click', (e) => {
 
 /* ---------- interface ---------- */
 const clockText = (h) => { const m = Math.floor(h * 60), H = Math.floor(m / 60) % 24; return `${H % 12 || 12}:${String(m % 60).padStart(2, '0')} ${H < 12 ? 'am' : 'pm'}`; };
-function closeAll() { for (const id of ['menu', 'guide', 'statsBox', 'mapBox', 'boardBox', 'hikersBox', 'offBox', 'sheet', 'dev']) show(id, false); if (mode === 'finish') mode = 'hike'; }
+function closeAll() { for (const id of ['sayBox', 'beastBox', 'menu', 'guide', 'statsBox', 'mapBox', 'boardBox', 'hikersBox', 'offBox', 'sheet', 'dev']) show(id, false); if (mode === 'finish') mode = 'hike'; }
 document.addEventListener('click', (e) => { if (e.target.hasAttribute?.('data-close')) closeAll(); });
 $('walk').onclick = () => { audio.start(); setWalking(!walking); };
 $('turn').onclick = () => { audio.start(); turnAround(); };
@@ -1239,9 +1245,12 @@ for (const [id, side] of [['stL', 'L'], ['stR', 'R']]) {
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 $('bathBtn').onclick = () => bathroom();
+$('townBtn').onclick = () => { if (mode !== 'hike') return; const e = trail.townHere(); if (e) trail.openTown(e); };
 $('waterBtn').onclick = () => { if (mode !== 'hike') return; const e = waterNow(); if (e) trail.openWater(e, walking); };
 // water within reach: beside the trail, or a creek you walked up to in the woods
-function waterNow() { if (mode !== 'hike' || !started || fall || bath) return null; if (!roam) return trail.waterHere(); return creeks && creeks.nearest(roam.x, roam.z).dist < 4 ? trail.waterHere(400) : null; }
+const drawnH = (x, z) => world.drawnH(x, z);
+const beastNow = () => S.visit?.beast || ''; let self = null;      // the owner as an animal
+function waterNow() { if (beastNow() || mode !== 'hike' || !started || fall || bath) return null; if (!roam) return trail.waterHere(); return creeks && creeks.nearest(roam.x, roam.z).dist < 4 ? trail.waterHere(400) : null; }
 $('stBack').onclick = () => { if (!roam || mode !== 'hike') return; roam.auto = true; roam.drunk = 0; setWalking(true); toast('Heading back to the trail', 'follow your nose', 3); };
 $('mile').onclick = () => { cfg.mini = !cfg.mini; $('hud').classList.toggle('mini', cfg.mini); drawProfile.dirty = true; save(); };
 const paceLabel = () => { $('pace').textContent = (PACES.find((p) => p[0] === cfg.pace) || PACES[1])[0] + '×'; };
@@ -1256,10 +1265,10 @@ const openMap = () => {
   if ($('mapHik')) $('mapHik').onclick = () => hikers?.show();
   $('mapStats').onclick = () => { closeAll(); openStats(); };
 };
-$('statsBtn').onclick = openMap; $('hikersBtn').onclick = () => hikers?.show(); $('offBtn').onclick = () => { closeAll(); showOffline($('offBox'), cfg.quality); show('offBox'); };
-// the shelter guide is for Peaceful Walk only (also not while a Real Hike is visiting someone, which looks peaceful)
+$('beastBtn').onclick = () => hikers?.zoo(); $('statsBtn').onclick = openMap; $('hikersBtn').onclick = () => hikers?.show(); $('offBtn').onclick = () => { closeAll(); showOffline($('offBox'), cfg.quality); show('offBox'); };
+// Peaceful Walk may go anywhere: the shelter guide, visiting people, the ride to Trail Days. A Real Hike moves on foot (or by paid ride, which the leaderboard leaves out). (Also not while a Real Hike is visiting someone, which looks peaceful)
 const guideOk = () => { try { return (S.visit ? JSON.parse(S.visit.back).mode : S.mode) === 'peaceful'; } catch { return false; } };
-$('menuBtn').onclick = () => { closeAll(); show('guideBtn', guideOk()); $('time').value = S.hour; $('clockLabel').textContent = clockText(S.hour); show('menu'); };
+$('menuBtn').onclick = () => { closeAll(); show('beastBtn', isOwner() && started); show('guideBtn', guideOk()); $('time').value = S.hour; $('clockLabel').textContent = clockText(S.hour); show('menu'); };
 $('quality').onchange = (e) => { const v = e.target.value; cfg.autoQ = v === 'auto'; cfg.quality = cfg.autoQ ? guessQuality() : v; perf.n = perf.sum = perf.slow = 0; perf.grace = 3; perf.warned = false; applyQuality(); save(); if (cfg.quality === 'ultra') toast('Ultra graphics', 'volumetric fog, light shafts, 4K shadows, denser woods · needs a powerful device', 6); };
 $('weather').onchange = (e) => { cfg.weather = e.target.value; save(); if (cfg.weather === 'blizzard') toast('Blizzard', S.mode === 'peaceful' ? 'a whiteout: you can hardly see, but nothing costs you' : 'a whiteout: slow, bitter cold, and it drains you without warm layers', 6); else if (cfg.weather === 'snow') toast('Snowing', 'new snow settles on the trail', 4); };
 $('dayLen').onchange = (e) => { cfg.dayLen = +e.target.value; save(); };
@@ -1370,7 +1379,7 @@ addEventListener('keydown', (e) => {
   keys[e.code] = true; if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') lastInput = t;
   if ((e.code === 'KeyW' || e.code === 'Space' || e.code === 'ArrowUp') && !e.repeat) { e.preventDefault(); audio.start(); setWalking(!walking); }
   if ((e.code === 'KeyS' || e.code === 'ArrowDown') && !e.repeat) { e.preventDefault(); turnAround(); }
-  if (e.code === 'KeyF') toggleFull();
+  if (e.code === 'KeyF') toggleFull(); if (e.code === 'KeyT' && !e.repeat && mode === 'hike' && hikers?.chat.open()) { keys[e.code] = false; e.preventDefault(); return; }
   if (e.code === 'KeyV' && !e.repeat) setView(cfg.view === 'third' ? 'first' : 'third');
   if ((e.code === 'KeyR' || e.code === 'ShiftLeft') && !e.repeat && mode === 'hike') { setRunning(!running); if (running && !walking) setWalking(true); }
   if (e.target.tagName === 'INPUT') return;
@@ -1413,7 +1422,7 @@ function fktLine() {
 }
 function hud() {
   settleBody();
-  $('steer').style.visibility = mode === 'hike' && started ? '' : 'hidden'; $('waterBtn').classList.toggle('hidden', !waterNow());
+  $('steer').style.visibility = mode === 'hike' && started ? '' : 'hidden'; $('waterBtn').classList.toggle('hidden', !waterNow()); $('bathBtn').style.visibility = beastNow() ? 'hidden' : ''; $('townBtn').classList.toggle('hidden', !(mode === 'hike' && started && !roam && !beastNow() && trail.townHere()));
   trail.refresh();
   const m = mile(), d = dir(), ft = Math.round(D.eleAt(S.s) * 3.28084), g = D.gradeAt(S.s) * d * 100;
   const prog = trail.prog(), total = D.META.total;
@@ -1427,9 +1436,9 @@ function hud() {
   const nx = shelterAhead(-4), a = trail.ahead();
   if (roam) { const n = nearest(roam.x, roam.z, 400); $('next').innerHTML = `🌲 Off the trail · ${n ? Math.round(n.d) : '?'} m from the orange blazes${S.buzz >= 2 ? ' · 🍺 ' + (S.buzz >= 5 ? 'drunk' : 'buzzed') : ''}`; } else
   $('next').innerHTML = (nx ? `⛺ ${nx.n} in <b>${Math.abs(nx.m - m).toFixed(1)} mi</b>` : d > 0 ? '🐚 Fort Pickens ahead' : '🏁 Oasis ahead') +
-    `${a.water && S.mode !== 'peaceful' ? ` · 💧 ${a.water.mi.toFixed(1)} mi` : ''}${a.town ? ` · 🏘️ ${a.town.name} ${a.town.mi.toFixed(0)} mi` : ''}`;
+    `${a.water && S.mode !== 'peaceful' ? ` · 💧 ${a.water.mi.toFixed(1)} mi` : ''}${a.town ? ` · 🏘️ ${a.town.name} ${a.town.mi.toFixed(a.town.mi < 10 ? 1 : 0)} mi` : ''}`;
   const low = (on) => on ? ' class="low"' : '';
-  const needV = Math.max(S.pee, S.poo), needChip = needV >= 60 ? `<span${needV >= 88 ? ' class="low"' : ''}>${S.poo >= S.pee ? '💩' : '🚻'} ${Math.round(needV)}%</span>` : '';
+  const needV = Math.max(S.pee, S.poo), needChip = needV >= 60 && !beastNow() ? `<span${needV >= 88 ? ' class="low"' : ''}>${S.poo >= S.pee ? '💩' : '🚻'} ${Math.round(needV)}%</span>` : '';
   const boozeChip = needChip + (S.buzz >= 0.5 ? `<span${S.buzz >= 5 ? ' class="low"' : ''}>🍺 ${S.buzz >= 5 ? 'drunk' : S.buzz >= 2 ? 'buzzed' : 'relaxed'}</span>` : S.hang > 0 ? '<span class="low">🤕 hangover</span>' : '');
   $('chips').innerHTML = S.mode === 'peaceful' ? boozeChip : `<span${low(S.energy < 30)}>⚡ ${Math.round(S.energy)}%</span><span${low(S.water < 0.7)}>💧 ${S.water.toFixed(1)} L</span><span${low(S.food < 1.5)}>🥪 ${S.food.toFixed(1)} lb</span><span>🎒 ${U.weight(S).toFixed(0)} lb</span><span${low(S.blisters >= 45)}>🦶 ${Math.round(100 - S.blisters)}%</span>` + boozeChip;
   drawProfile();
@@ -1608,6 +1617,8 @@ function step(dt) {
     player.group.rotation.y = playerYaw + (TS ? 0 : sway * 3);
     player.group.rotation.x = fall ? fall.roll : 0;
     player.group.visible = third && !(rescue && rescue.aboard) && !(bathSpot?.hide && !townWalk);
+    { const bk = beastNow(); if (self && self.kind !== bk) { self.dispose(); self = null; } if (bk && !self) { self = new Critter(bk); scene.add(self.group); }
+      if (self) { player.group.visible = false; self.group.visible = third && mode !== 'title'; self.pose = hikers.pose(); if (moving) hikers.stand(); const by = roam ? roam.yaw + Math.PI : playerYaw; self.put(P.x, P.z, by, drawnH); self.update(dt, moving ? Math.min(curSpeed, 11) : 0, cfg.camDist, clamp(yawOff, -1.2, 1.2) * (moving ? 0.4 : 1)); } }
     // the headlamp: on your forehead when you can see yourself, on the camera in first person
     if (third && player.lampAim) {
       if (headlamp.parent !== scene) scene.add(headlamp, headlamp.target);
@@ -1622,11 +1633,11 @@ function step(dt) {
     gazeY += (gwY - gazeY) * gk; gazeP += (gwP - gazeP) * gk;
     if (third) player.update(dt, { cheer: cheerT > 0.4 ? 0.75 : 0, gaze: [gazeY, gazeP], speed: fall ? 0 : townWalk ? townWalk.v || 3.4 : moving ? Math.min(curSpeed, 6) : 0, run: running && moving, grade: roam ? (roam.slope || 0) / D.VEX : D.gradeAt(S.s) * dir(), load: clamp((U.weight(S) - 15) / 30, 0, 1), talk: mode === 'event' && !townWalk && !bath, squat: !townWalk && bathSpot?.squat || 0, dig: !!bathSpot?.dig });
     if (third) {
-      const yaw = heading + yawOff + sway, pitch = clamp(-0.16 + pitchOff * 0.9, -1.15, 0.55), cp = Math.cos(pitch);
-      const ty = gy + player.height * 0.86;
+      const yaw = heading + yawOff + sway, pitch = clamp((trailerOn ? -0.16 : CAM_PITCH) + pitchOff * 0.9, -1.15, 0.55), cp = Math.cos(pitch);
+      const ty = gy + (self ? self.h : player.height * 0.86);
       camY = camY === null || Math.abs(camY - ty) > 3 ? ty : lerp(camY, ty, Math.min(1, dt * 5));
       // when someone is talking to you, look past your shoulder at them
-      let tx = P.x, tz = P.z, dist = cfg.camDist;
+      let tx = P.x, tz = P.z, dist = cfg.camDist * (self ? self.k.far : 1);
       const foc = mode === 'event' ? trail.focus() : null;
       if (foc) {
         const rx = Math.cos(heading), rz = -Math.sin(heading), side = Math.sign((foc.x - P.x) * rx + (foc.z - P.z) * rz) || 1;
@@ -1698,12 +1709,12 @@ function step(dt) {
     const hx = -Math.sin(heading), hz = -Math.cos(heading);
     let anchor = null;
     if (active && (mode === 'arrive' || mode === 'camp')) { const w = active.fire.getWorldPosition(new THREE.Vector3()); anchor = { x: w.x + 1.3, z: w.z + 0.6 }; }
-    dog.tick(dt, { x: P.x, z: P.z, hx, hz, moving: walking && mode === 'hike', speed: curSpeed }, anchor, mode !== 'title' && !S.dogOut);
+    dog.tick(dt, { x: P.x, z: P.z, hx, hz, moving: walking && mode === 'hike', speed: curSpeed }, anchor, mode !== 'title' && !S.dogOut && !beastNow());
   }
   if (active?.social && (active.social.count || 0) > 1 && mode === 'arrive' && S.hour >= 16 && toastT <= 0) {      // hikers at the shelter talk among themselves
     ambT -= dt; if (ambT <= 0) { if (!ambTalk.length) ambTalk = fireTalk(); const [w, l] = ambTalk.shift(); toast(`“${l}”`, w, 5); ambT = ambTalk.length ? 5.5 : 16 + Math.random() * 12; }
   }
-  if (passers && mode !== 'title' && mode !== 'camp') passers.tick(dt, { s: S.s, d: dir(), pace: cfg.pace, busy: mode !== 'hike' }, (behind) => { if (toastT <= 0) { const l = passerSays(behind); toast(l, behind ? 'a hiker passes you' : 'a hiker passes', Math.min(7, 3 + l.length / 28)); } });
+  if (passers && mode !== 'title' && mode !== 'camp') passers.tick(dt, { s: S.s, d: dir(), pace: cfg.pace, busy: mode !== 'hike' }, (behind) => { if (toastT <= 0) { const l = beastNow() ? beastSeen() : passerSays(behind); toast(l, behind ? 'a hiker passes you' : 'a hiker passes', Math.min(7, 3 + l.length / 28)); } });
   trail.moments.people(dt, started && (mode === 'hike' || mode === 'event') && !roam && !fall && !townWalk && !townScene, mode === 'hike' && walking ? curSpeed : 0, !!active && Math.abs(active.s - S.s) < 45);
   if (window.__shot && (active || window.__shot.site)) { const sv = window.__shot, Gb = sv.site ? [...sites.values()].find((o) => o.site.kind === sv.site)?.G : active.G; if (Gb) { const e = Gb.localToWorld(new THREE.Vector3(sv.eye[0], 0, sv.eye[2])), a = Gb.localToWorld(new THREE.Vector3(sv.at[0], 0, sv.at[2])); if (sv.site) { e.y = groundH(e.x, e.z) + sv.eye[1]; a.y = groundH(a.x, a.z) + sv.at[1]; } else { e.y = Gb.localToWorld(new THREE.Vector3(0, sv.eye[1], 0)).y; a.y = Gb.localToWorld(new THREE.Vector3(0, sv.at[1], 0)).y; } camera.position.copy(e); camera.lookAt(a); } }   // test-only camera
   miceTick(dt);
@@ -1763,6 +1774,7 @@ function step(dt) {
   creeks.tick(dt, t, tempNow < 29 && seasonNow.snow > 0.3); if (started && mode !== 'title') lakes?.tick(S.s);
   wildlife.update(dt, t, { heading: yawF, night, rainA, open, season: seasonNow, bio: lastBio, walking: moving, hour: S.hour });
   if (started || TEST) fauna.update(dt, t, { heading: yawF, night, hour: S.hour, temp: tempNow, mi: m, walking: moving, onSlide: (a, d) => { if (mode === 'hike' && t - (advance.gt ?? -99) > 60) { advance.gt = t; toast('🐊 Splash!', 'a basking alligator slides into the water', 4); } } });
+  { const dn = trail.date(); smallWild.update(dt, P, { mi: mile(), month: dn.getUTCMonth() + dn.getUTCDate() / 31, hour: S.hour, night, rain: Math.max(rainA, snowA, blizA), temp: tempNow, open, bio: lastBio }, started && mode === 'hike' && !roam && !trailerOn && !inTown() && !S.fest && !fall); }
   const cr = creeks.nearest(camera.position.x, camera.position.z);
 
   // screen effects: glow, soft focus, lens drops, regional grade
@@ -1841,7 +1853,7 @@ async function boot() {
     },
     busy(msg) { const L = $('loading'); if (msg) { L.style.display = ''; L.classList.remove('out'); $('loadBar').style.width = '60%'; $('loadMsg').textContent = msg; } else { L.classList.add('out'); setTimeout(() => { L.style.display = 'none'; }, 650); } },
     jumpTo(mi) { mode = 'hike'; jump(mi * D.MI); hud(); }, walkingFree: () => started && mode === 'hike' && !townWalk, walker: () => townWalk?.cur || null,
-    townWalk(path, cb, o = {}) { if (!path) { townWalk = null; return; } const c = [0]; for (let i = 1; i < path.length; i++) c.push(c[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z)); townScene = null; yawOff = pitchOff = 0; townWalk = { p: path, c, len: c[c.length - 1], d: 0, cb, ...o, cur: { ...path[0], yaw: Math.atan2(path[1].x - path[0].x, path[1].z - path[0].z) } }; }, setMode(m) { mode = m; }, pace: () => cfg.pace, creator: (after, tab) => creator(after, tab), yellowTo, eat: (k, n) => eat(k, n), rattle: () => audio.rattle(), noRush: (scn) => setNoRush(scn), noRushTalk(v) { if (noRush) noRush.talk = v; }, get roaming() { return !!roam; }, ensurePlayer: () => ensurePlayer(), rain: () => rainA, fog: () => fogNow, night: () => nightNow,
+    townWalk(path, cb, o = {}) { if (!path) { townWalk = null; return; } const c = [0]; for (let i = 1; i < path.length; i++) c.push(c[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z)); townScene = null; yawOff = pitchOff = 0; townWalk = { p: path, c, len: c[c.length - 1], d: 0, cb, ...o, cur: { ...path[0], yaw: Math.atan2(path[1].x - path[0].x, path[1].z - path[0].z) } }; }, setMode(m) { mode = m; }, pace: () => cfg.pace, creator: (after, tab) => creator(after, tab), yellowTo, eat: (k, n) => eat(k, n), rattle: (soon) => (soon ? audio.snd?.ready('arattle') : audio.snd?.animal('arattle', 1, 1, 0, 0, 0) || audio.rattle()), drawnH, noRush: (scn) => setNoRush(scn), noRushTalk(v) { if (noRush) noRush.talk = v; }, get roaming() { return !!roam; }, ensurePlayer: () => ensurePlayer(), rain: () => rainA, fog: () => fogNow, night: () => nightNow,
     capture() {                                        // draw a frame and shrink it for the journal
       post.render(scene, camera, farScene, farCam, nightNow);
       const src = renderer.domElement, c = document.createElement('canvas'), w = 360;
@@ -1855,6 +1867,8 @@ async function boot() {
   creeks = makeCreeks({ scene, D, groundH, world, getS: () => S.s, getDir: () => dir(), points: trail.points.filter((e) => e.kind === 'water' && e.src === 'stream'), falls: D.META.vistas.filter(([, n]) => /falls|cascade/i.test(n || '')), dotTex: T.dot });
   await lp(90, 'Waking the wildlife…'); BEAST.warmBeasts(S.dog?.kind, DOGS[S.dog?.kind]);
   wildlife = makeWildlife({ scene, camera, groundH }); fauna = makeFauna({ scene, camera, groundH });
+  smallWild = makeSmallWild({ scene, camera, world, creeks, drawnH, audio, path: (a) => { const s = S.s + a * dir(); if (s < 5 || s > D.TOTAL_M - 5) return null; const q = D.pathPos(s, {}), b = D.pathPos(s + 2 * dir(), {}), l = Math.hypot(b.x - q.x, b.z - q.z) || 1; return { x: q.x, z: q.z, fx: (b.x - q.x) / l, fz: (b.z - q.z) / l }; }, plop: (x, z, d) => audio.animal('aplop', 1, 0.6 * Math.min(1, 6 / (4 + d)), 0, 0),
+    saw(k, fact) { const n = (S.seen ||= {}); if (n[k] || beastNow()) return true; if (toastT > 0 || mode !== 'hike') return false; n[k] = 1; toast(`${KINDS[k].e} ${KINDS[k].n}`, fact, 5); return true; } });
   initDev({
     total: D.META.total, mile, dir, toast, close: closeAll, go: devGo, restore: devRestore, snapshot: () => JSON.stringify(S),
     places: () => [
@@ -1870,8 +1884,8 @@ async function boot() {
   D.setFrame(S.s); buildPathIndex(S.s); world.setVistas(S.s);
   if (TRAILER) { S = Object.assign(fresh(), { mode: 'peaceful', name: 'Hypno', look: JSON.parse(JSON.stringify(presetById('hypno').look)) }); Gear.preset(S, 'hypno'); cfg.cine = 0; cfg.view = 'third'; cfg.weather = 'clear'; }
   ensurePlayer(); passers = makePassers({ D, scene, groundH });
-  hikers = makeHikers({ S: () => S, scene, groundH, camera, toast, save, closeAll, show, jump: (s) => { settle(); jump(s); hud(); }, mode: () => mode, pos: () => P, dir, clock: () => clockText(S.hour), canGo: () => !camp && !S.fest && !roam && (mode === 'hike' || mode === 'arrive'),
-    ready: () => started && mode !== 'title' && !TRAILER && !!S.name, nearShelter: (m) => { let b = null; for (const h of SHELTERS) if (Math.abs(h.m - m) < 3 && (!b || Math.abs(h.m - m) < Math.abs(b.m - m))) b = h; return b?.n; }, wave: () => { cheerT = 1.8; } }); $('hud').classList.toggle('mini', !!cfg.mini); setView(cfg.view === 'first' ? 'first' : 'third');
+  hikers = makeHikers({ audio: { ready: (n) => { audio.start(); audio.snd?.ready(n); }, animal: audio.animal }, act: (n) => self?.act(n), stop: () => setWalking(false), place: () => { const q = D.pathPos(S.s, {}), a = D.pathPos(Math.max(0, S.s - 2), {}), b = D.pathPos(Math.min(D.TOTAL_M, S.s + 2), {}), l = Math.hypot(b.x - a.x, b.z - a.z) || 1, fx = (b.x - a.x) / l, fz = (b.z - a.z) / l, yw = (self?.group.rotation.y ?? 0) - Math.atan2(fx, fz); return { o: roam ? (P.x - q.x) * -fz + (P.z - q.z) * fx : dir() * 0.9, y: Math.atan2(Math.sin(yw), Math.cos(yw)) }; }, S: () => S, scene, groundH, drawnH, camera, toast, save, closeAll, show, jump: (s) => { settle(); jump(s); hud(); }, mode: () => mode, pos: () => P, dir, clock: () => clockText(S.hour), canGo: () => !camp && !S.fest && !roam && (mode === 'hike' || mode === 'arrive'),
+    ready: () => started && mode !== 'title' && !TRAILER && !!S.name, nearShelter: (m) => { let b = null; for (const h of SHELTERS) if (Math.abs(h.m - m) < 3 && (!b || Math.abs(h.m - m) < Math.abs(b.m - m))) b = h; return b?.n; }, wave: () => { cheerT = 1.8; }, self: () => (player?.group.visible ? player.group.position : null) }); $('hud').classList.toggle('mini', !!cfg.mini); setView(cfg.view === 'first' ? 'first' : 'third');
   $('quality').value = cfg.autoQ ? 'auto' : cfg.quality; $('cineSel').value = String(cfg.cine ? 1 : 0); $('weather').value = cfg.weather; $('dayLen').value = cfg.dayLen; $('hpd').value = cfg.hpd;
   $('hsSel').innerHTML = HSPEEDS.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); $('hsSel').value = cfg.hs;
   paceLabel(); advance.st = D.stateAt(mile()); heading = dirAt(S.s);
@@ -1913,7 +1927,7 @@ async function boot() {
   if (TEST) {
     window.__game = { B: BUILD, A: BEAST, scene, D, get hikers() { return hikers; },
       get shelter() { return active; }, get sites() { return sites; },
-      world, probe: { nearest: (x, z, r) => { const t = nearest(x, z, r); return t && { x: t.x, z: t.z, s: t.s }; }, path: (s) => D.pathPos(s, {}), ground: groundH },
+      world, probe: { nearest: (x, z, r) => { const t = nearest(x, z, r); return t && { x: t.x, z: t.z, s: t.s }; }, path: (s) => D.pathPos(s, {}), ground: groundH, drawn: drawnH },
       force: FORCE, atm: ATM, fx, creeks, get lakes() { return lakes; }, wildlife, get fauna() { return fauna; }, waterAt, flood, cine: { get k() { return cineK; }, input() { lastInput = t; }, idle() { lastInput = -99; } },
       get S() { return S; }, cfg, renderer, camera, trail, setup() { trail.setup(() => { rebase(); warm(); mode = 'hike'; show('title', false); show('hud'); }); }, mode: () => mode, start() { $('go').onclick(); },
       at(mi, o = {}) {
@@ -1928,7 +1942,7 @@ async function boot() {
       get trailer() { return trailer; }, get town() { return town.live; },
       tscene(i) { trailer.setup(i); trailer.pose(i, 0); for (let k = 0; k < 6; k++) { t += 0.2; step(0.05); } shadowT = 0; step(0.0001); },
       tframe(i, ts, sim = 0.1) { trailer.pose(i, ts); noRender = true; t += sim; step(sim); noRender = false; shadowT = 0; step(0.0001); },
-      get dog() { return dog; }, DOGS, get audio() { return audio; }, passerSays, boardSnapshot, get tour() { return tour; }, finish, finishCard, walk(v) { setWalking(v); }, turn: turnAround, setRun: setRunning, view: setView, get player() { return player; }, get passers() { return passers; }, creator, ensurePlayer,
+      get dog() { return dog; }, DOGS, get audio() { return audio; }, passerSays, boardSnapshot, get self() { return self; }, Critter, get smallWild() { return smallWild; }, get tour() { return tour; }, pads, finish, finishCard, walk(v) { setWalking(v); }, turn: turnAround, setRun: setRunning, view: setView, get player() { return player; }, get passers() { return passers; }, creator, ensurePlayer,
       steer(v) { steerL = v > 0; steerR = v < 0; }, get roam() { return roam; }, setRoam(x, z, yaw) { roam = null; mode = 'hike'; P.x = x; P.z = z; startRoam(yaw); }, get fall() { return fall; }, startFall, get rescue() { return rescue; }, get noRush() { return noRush; }, collapse, healthTick, arrive, setNoRush, noRushTick, drinkTick, yellowTo, bathroom, eat, get bath() { return bath; }, privyNear, needsTick
     };
     window.__booted = true;

@@ -175,7 +175,7 @@ ${BACKEND ? `
 
   /* ---------- water and town ---------- */
   const nextOf = (list, m) => (dir() > 0 ? list.find((x) => x[0] > m + 0.05) : [...list].reverse().find((x) => x[0] < m - 0.05));
-  const townList = L.towns;
+  const townList = L.towns.map(([m, n, l]) => [SNAP[m] ?? m, n, l]);      // where you really meet the road, not the guidebook mile
   function ahead2() {
     const m = mile(), w = nextOf(water, m), t = nextOf(townList, m);
     return { water: w && { name: w[1], mi: Math.abs(w[0] - m) }, town: t && { name: t[1], mi: Math.abs(t[0] - m), level: t[2] } };
@@ -198,6 +198,8 @@ ${BACKEND ? `
     if (asked) resume = walking;
   }
   // the water you are standing at, if any: a crossing or spring within a few steps, or a creek you walked up to off the trail
+  // the road to a town, when you are standing near it
+  const townHere = () => points.find((e) => e.kind === 'town' && Math.abs(e.s - S().s) < 45) || null;
   const waterHere = (reach = 13) => { let b = null; for (const e of points) if (e.kind === 'water') { const g = Math.abs(e.s - S().s); if (g < reach && (!b || g < b.g)) b = { e, g }; } return b?.e || null; };
   function atTown(e, direct) {
     const st = S(), T = TOWNS[e.m];
@@ -556,7 +558,7 @@ ${BACKEND ? `
     if (e.kind === 'fork') { const l = e.pick < 0.5; put(post(l ? 0xf2590c : 0x2b63c4), -1.05); put(post(l ? 0x2b63c4 : 0xf2590c), 1.05); }
     if (e.kind === 'bear') put(bear(), 0.3, 0, 0.55);
     if (e.kind === 'gator') { const q = gator(2.3 + e.pick * 1.3, e.pick < 0.35); q.userData.gator.u.uAmp.value = 0.05; put(q, 0.1, 0, Math.PI / 2 - 0.3); }
-    if (e.kind === 'snake') { const sn = coiled(e.sp || 'diamondback'); sn.scale.setScalar(1.25); put(sn, -0.3, 0.3, 0.1); }
+    if (e.kind === 'snake') { const sn = coiled(e.sp || 'diamondback'); sn.scale.setScalar(1.25); put(sn, -0.3, 0.3, 0.1); G.rattle(e.sp !== 'cottonmouth'); }
     if (e.kind === 'forage') { put(patch(e.food), 1.55, 0); put(patch(e.food), 2.6, 1.1, 1); }
     if (e.kind === 'crew') { put(blowdown(), 0.4, 0); for (const [id, al, t] of [[8, 1.25, 0], [9, -1.25, Math.PI]]) { const p = hiker(id); p.group.userData.person = p; put(p.group, -0.5, al, t); } }
     return { g, leaving: 0 };
@@ -581,7 +583,7 @@ ${BACKEND ? `
           m.rotation.y = Math.atan2(fx, fz); m.userData.person.update(dt, { speed: v, load: 0.3 }); continue;
         }
         if (o.leaving) {                                        // the animal walks off into the woods
-          m.position.x += rx * dt * 3.2; m.position.z += rz * dt * 3.2; m.position.y = groundH(m.position.x, m.position.z);
+          const lv = m.userData.snake ? 1.1 : 3.2; m.position.x += rx * dt * lv; m.position.z += rz * dt * lv; m.position.y = groundH(m.position.x, m.position.z);
           m.rotation.y = Math.atan2(rx, rz);
         }
         if (m.userData.beast) m.userData.beast.update(dt, { speed: o.leaving ? 3.2 : 0, graze: !o.leaving && Math.sin(t * 0.33 + e.s) > 0.1 ? 0.9 : 0, alert: 0.5, lookY: Math.sin(t * 0.5) * 0.7 }, Math.abs(e.s - s));
@@ -598,7 +600,7 @@ ${BACKEND ? `
   const turn = () => { for (const o of objs.values()) drop(o); objs.clear(); };
   // where to look while stopped in front of something
   function focus() {
-    for (const [e, o] of objs) if (Math.abs(e.s - S().s) < 20 && !o.leaving && e.kind !== 'fork' && e.kind !== 'piece') { const m = o.g[0].o; return { x: m.position.x, z: m.position.z }; }
+    for (const [e, o] of objs) if (Math.abs(e.s - S().s) < 20 && !o.leaving && e.kind !== 'fork' && e.kind !== 'snake' && e.kind !== 'piece') { const m = o.g[0].o; return { x: m.position.x, z: m.position.z }; }
     return null;
   }
 
@@ -671,5 +673,5 @@ ${BACKEND ? `
     sacts = { csv: () => download('AT itinerary.csv', 'text/csv', toCSV(days)), close: closeSheet };
   }
 
-  return { waterHere, openWater: (e, walking) => atWater(e, true, walking), depotOf: (e) => roads.depotOf(e), fest, moments, tapTown, openTown, next, fire, tick, refresh, reset, turn, focus, setup, packSheet, logbook, journal, planner, snapshot, note, ahead: ahead2, day, date, temp, season, sun, prog, dir, points, water, ask, done };
+  return { townHere, waterHere, openWater: (e, walking) => atWater(e, true, walking), depotOf: (e) => roads.depotOf(e), fest, moments, tapTown, openTown, next, fire, tick, refresh, reset, turn, focus, setup, packSheet, logbook, journal, planner, snapshot, note, ahead: ahead2, day, date, temp, season, sun, prog, dir, points, water, ask, done };
 }

@@ -1,9 +1,11 @@
-// npx wrangler deploy  (from this folder)
+// npx wrangler deploy  (from this folder). The secret SALT is set once with: npx wrangler secret put SALT
 {
   "name": "florida-trail",
   "main": "trail.js",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
   "durable_objects": { "bindings": [{ "name": "TRAIL", "class_name": "TrailRoom" }] },
+  "d1_databases": [{ "binding": "DB", "database_name": "florida-trail-db", "database_id": "29103f02-2f5f-4293-95ec-13ea241e8eee" }],
+  "services": [{ "binding": "SHOWCASE", "service": "ai-showcase-api" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TrailRoom"] }]
 }

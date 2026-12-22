@@ -41,10 +41,11 @@ your feet and brings blisters. Cold fronts come through in winter, heat and stor
 - Make your own hiker, pack your own gear, bring a dog (not on the National Seashore beaches), cook, camp, resupply, hitch, paddle the Suwannee.
 - `?trailer` on the end of the link plays the game by itself through its best places, for screen recording.
 
-## Switched off for now
+## Playing with others
 
-The leaderboard, visitor counts and meeting other players need a small server of their own (`worker/`), which has not been set up for Florida. Until it is, `BACKEND`
-in `src/util.js` is `false` and the game never sends anything to the Appalachian Trail game's server.
+A leaderboard, other hikers on the trail (wave 👋, talk 💬, filtered and reportable), camp registers and following a real hiker's shared Garmin or SPOT page run on this
+game's own Cloudflare Worker, `florida-trail` (`worker/`), with its own database. Nothing is shared with the Appalachian Trail game. Visitor counts keep only salted hashes of a
+random browser ID. `BACKEND = false` in `src/util.js` turns it all off.
 
 ## Build
 

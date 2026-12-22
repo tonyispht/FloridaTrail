@@ -1,9 +1,13 @@
-// Florida Trail game server (Cloudflare Worker "florida-trail", not deployed yet, separate from the AI Showcase worker).
+// Florida Trail game server (Cloudflare Worker "florida-trail", separate from the AI Showcase and Appalachian Trail workers).
 //  POST /track   reads a public Garmin MapShare feed (or finds the feed ID on a SPOT share page) for the player's own browser. Only those two sites can be
 //                asked for, nothing is stored, and a MapShare password is passed on and forgotten.
-//  GET  /room    WebSocket: players on the trail see each other. No free chat, only emotes. Names are filtered.
+//  GET  /room    WebSocket: players on the trail see each other, wave, and say short things to whoever is close. Names and words are filtered, talk is
+//                slowed down, and anyone can report a line. Talk is deleted after half an hour unless it was reported.
+//  /chat         the owner reads reported lines, and dismisses them or silences the speaker.
+//  /api/*        visitor counts, play stats, the owner dashboard and the leaderboard (stats.js).
 //  /log          the registers at the shelters, signed by players. Filtered, rate limited, reportable; the owner can delete.
 import { DurableObject } from 'cloudflare:workers';
+import { api } from './stats.js';
 
 const ORIGINS = /^https:\/\/tonyispht\.github\.io$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const cors = (o) => ({ 'Access-Control-Allow-Origin': ORIGINS.test(o || '') ? o : 'https://tonyispht.github.io', 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', Vary: 'Origin' });
@@ -20,6 +24,20 @@ export function rude(t) {
 }
 const cleanName = (n) => { const t = String(n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24); return !t || rude(t) || /https?:|www\.|\.com|@/i.test(t) ? 'Hiker' : t; };
 export function badEntry(t) { return rude(t) ? 'Keep it friendly: that entry has a word the register will not take.' : /https?:|www\.|\.(com|net|org|io|gg|tv)\b|@\w/i.test(t) ? 'No links or handles in the register, please.' : t.replace(/\D/g, '').length >= 7 ? 'No phone numbers in the register, please.' : null; }
+
+// Talk is read word by word ("push it" is fine), unlike names and registers. Returns why not, or null.
+const mix = (w) => [w, w.replace(/(.)\1{2,}/g, '$1'), w.replace(/(.)\1+/g, '$1')], WHOLE = new Set(['cum', 'kys', 'kkk', 'fag', 'spic', 'rape', 'dick', 'cock', 'pedo', 'kike']);
+export function badTalk(t) {
+  const a = plain(t).replace(FINE, ' ').replace(/retardant|shii?take/g, ' ');
+  if (/suicid|kill(ing)? ?my ?self|\b(want|going) to die\b/.test(a)) return 'If things feel heavy right now, please talk to someone you trust. In the US you can call or text 988 at any hour.';
+  const l = a.replace(/[@4]/g, 'a').replace(/3/g, 'e').replace(/(?<=[a-z0-9])[1!|](?=[a-z0-9])/g, 'i').replace(/0/g, 'o').replace(/[$5]/g, 's').replace(/7/g, 't');
+  const words = [...l.split(/[^a-z]+/), ...(l.match(/(?<![a-z])[a-z](?:[^a-z]+[a-z](?![a-z])){2,}/g) || []).map((w) => w.replace(/[^a-z]/g, ''))].flatMap(mix);
+  if (BAD.some((b) => words.some((w) => (WHOLE.has(b) ? w === b || w === b + 's' || w === b + 'ed' : w.includes(b)))) || /kill ?(your|ur) ?self/.test(l) || /[a-z][\u0370-\u04ff]|[\u0370-\u04ff][a-z]/.test(a)) return 'Keep it friendly: that has a word other hikers should not have to read.';
+  if (/https?:|www\.|\w\.(com|net|org|io|gg|tv|me)\b|@\w|\b(snapchat|my snap|discord|insta|instagram|whatsapp|telegram|kik|onlyfans)\b/.test(a)) return 'No links or accounts, please. Trail names only out here.';
+  if (/\d(\D{0,3}\d){6,}/.test(a)) return 'No phone numbers, please.';
+  if (/how old (are|r) (you|u)|\basl\b|send (me )?(a |your |some )?(pic|photo|nude)|where do (you|u) live/.test(a)) return 'No personal questions, please. Ask about the trail instead.';
+  return null;
+}
 
 const lastHit = new Map();                                // a light per-address brake; good enough inside one isolate
 function tooFast(key, n, ms) { const now = Date.now(), a = (lastHit.get(key) || []).filter((t) => now - t < ms); a.push(now); lastHit.set(key, a); if (lastHit.size > 4000) lastHit.clear(); return a.length > n; }
@@ -42,8 +60,13 @@ async function track(req, origin) {
   return json({ error: 'bad request' }, origin, 400);
 }
 
-// The owner key is the one the AI Showcase worker already checks; this worker never learns or stores it.
-async function isOwner(req) { const a = req.headers.get('Authorization') || ''; if (!/^Bearer .{6,200}$/.test(a)) return false; try { const r = await fetch('https://ai-showcase-api.tonyispht.workers.dev/api/admin/pulse?site=appalachian', { headers: { Authorization: a } }); return r.status === 200; } catch { return false; } }
+// The owner key is the one the AI Showcase worker already checks (service binding SHOWCASE); this worker passes it on and remembers only a hash of a right answer for 10 minutes.
+const good = new Map();
+async function ownerKey(key, env) {
+  if (!/^.{6,200}$/.test(key)) return false; const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ft-owner|' + key)))].join(); if (good.get(h) > Date.now()) return true;
+  try { const q = new Request((env.OWNER_URL || 'https://ai-showcase-api.tonyispht.workers.dev') + '/api/admin/pulse?site=showcase', { headers: { Authorization: 'Bearer ' + key } }), ok = (await (env.OWNER_URL ? fetch(q) : env.SHOWCASE.fetch(q))).status === 200; if (ok) { if (good.size > 20) good.clear(); good.set(h, Date.now() + 6e5); } return ok; } catch { return false; }
+}
+const isOwner = (req, env) => ownerKey((req.headers.get('Authorization') || '').replace(/^Bearer /, ''), env);
 
 export default {
   async fetch(req, env) {
@@ -51,34 +74,41 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors(o) });
     if (u.pathname === '/health') return json({ ok: true }, o);
     if (!ORIGINS.test(o)) return json({ error: 'origin' }, o, 403);
+    if (u.pathname.startsWith('/api/')) return tooFast('a' + ip, 240, 60000) ? json({ error: 'slow' }, o, 429) : api(req, env, u, { json: (v, status) => json(v, o, status), isOwner: () => isOwner(req, env) });
     if (u.pathname === '/track' && req.method === 'POST') return tooFast('t' + ip, 20, 60000) ? json({ error: 'slow' }, o, 429) : track(req, o);
     if (u.pathname === '/room') { if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket' }, o, 426); if (tooFast('r' + ip, 20, 60000)) return json({ error: 'slow' }, o, 429); return env.TRAIL.getByName('trail').fetch(req); }
+    if (u.pathname === '/chat') {
+      if (tooFast('c' + ip, 30, 60000)) return json({ error: 'slow' }, o, 429); if (!(await isOwner(req, env))) return json({ error: 'owner only' }, o, 403); const room = env.TRAIL.getByName('trail');
+      if (req.method === 'GET') return json({ entries: await room.reports() }, o);
+      let b; try { b = JSON.parse((await req.text()).slice(0, 200)); } catch { return json({ error: 'bad request' }, o, 400); } return json(await room.judge(+b.id, !!b.hush), o);
+    }
     if (u.pathname === '/log') {
       const log = env.TRAIL.getByName('log');
-      if (req.method === 'GET') { const m = parseFloat(u.searchParams.get('m')); return Number.isFinite(m) ? json({ entries: await log.entries(m) }, o) : u.searchParams.get('all') && (await isOwner(req)) ? json({ entries: await log.recent() }, o) : json({ error: 'bad request' }, o, 400); }
+      if (req.method === 'GET') { const m = parseFloat(u.searchParams.get('m')); return Number.isFinite(m) ? json({ entries: await log.entries(m) }, o) : u.searchParams.get('all') && (await isOwner(req, env)) ? json({ entries: await log.recent() }, o) : json({ error: 'bad request' }, o, 400); }
       if (tooFast('l' + ip, 12, 60000)) return json({ error: 'slow' }, o, 429);
       let b; try { b = JSON.parse((await req.text()).slice(0, 1500)); } catch { return json({ error: 'bad request' }, o, 400); }
-      if (req.method === 'DELETE') return (await isOwner(req)) ? json(await log.wipe(+b.id), o) : json({ error: 'owner only' }, o, 403);
+      if (req.method === 'DELETE') return (await isOwner(req, env)) ? json(await log.wipe(+b.id), o) : json({ error: 'owner only' }, o, 403);
       if (b.report) return json(await log.report(+b.report, String(b.who || '').slice(0, 64)), o);
-      const text = String(b.text || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 140), m = +b.m; if (!text || !Number.isFinite(m) || m < 0 || m > 2300) return json({ error: 'bad request' }, o, 400);
+      const text = String(b.text || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 140), m = +b.m; if (!text || !Number.isFinite(m) || m < 0 || m > 1112) return json({ error: 'bad request' }, o, 400);
       const no = badEntry(text); return no ? json({ error: no }, o) : json(await log.sign(Math.round(m * 10) / 10, cleanName(b.name), text, String(b.who || '').slice(0, 64), ip), o);
     }
     return json({ error: 'not found' }, o, 404);
   }
 };
 
+const EAR = 200, KEEP = 18e5;                              // metres a voice carries; how long talk is kept so it can be reported
 const NEAR = 1600, MAX = 250;                             // metres of trail within which players see each other; players at once
 export class TrailRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => { ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS looks (id TEXT PRIMARY KEY, look TEXT NOT NULL); CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, m REAL NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, reports INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS log_m ON log (m, id); CREATE TABLE IF NOT EXISTS reported (id INTEGER, who TEXT, PRIMARY KEY (id, who));`); });
+    ctx.blockConcurrencyWhile(async () => { ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS looks (id TEXT PRIMARY KEY, look TEXT NOT NULL); CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, m REAL NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, reports INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS log_m ON log (m, id); CREATE TABLE IF NOT EXISTS reported (id INTEGER, who TEXT, PRIMARY KEY (id, who)); CREATE TABLE IF NOT EXISTS said (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, flag INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS tells (who TEXT, teller TEXT, at INTEGER NOT NULL, PRIMARY KEY (who, teller)); CREATE TABLE IF NOT EXISTS hush (who TEXT PRIMARY KEY, until INTEGER NOT NULL);`); });
   }
 
   /* ---- registers ---- */
   entries(m) { return this.ctx.storage.sql.exec('SELECT id, name, text, at FROM log WHERE m = ? AND reports < 2 ORDER BY id DESC LIMIT 30', Math.round(m * 10) / 10).toArray(); }
   recent() { return this.ctx.storage.sql.exec('SELECT id, m, name, text, at, reports FROM log ORDER BY id DESC LIMIT 200').toArray(); }
   async sign(m, name, text, who, ip) {
-    if (who.length < 16) return { error: 'bad request' }; const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('at-log|' + who)))].slice(0, 10).map((x) => x.toString(16).padStart(2, '0')).join(''), day = Date.now() - 864e5, q = this.ctx.storage.sql;
+    if (who.length < 16) return { error: 'bad request' }; const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ft-log|' + who)))].slice(0, 10).map((x) => x.toString(16).padStart(2, '0')).join(''), day = Date.now() - 864e5, q = this.ctx.storage.sql;
     if (q.exec('SELECT COUNT(*) n FROM log WHERE who = ? AND at > ?', h, day).one().n >= 15) return { error: 'That is a lot of ink for one day. Try again tomorrow.' };
     if (q.exec('SELECT COUNT(*) n FROM log WHERE who = ? AND m = ? AND at > ?', h, m, day).one().n >= 2) return { error: 'You already signed this one today.' };
     q.exec('INSERT INTO log (m, name, text, who, at) VALUES (?, ?, ?, ?, ?)', m, name, text, h, Date.now()); q.exec('DELETE FROM log WHERE m = ? AND id NOT IN (SELECT id FROM log WHERE m = ? ORDER BY id DESC LIMIT 200)', m, m); return { ok: true };
@@ -86,31 +116,60 @@ export class TrailRoom extends DurableObject {
   report(id, who) { if (!Number.isInteger(id) || who.length < 16) return { error: 'bad request' }; const q = this.ctx.storage.sql; if (q.exec('SELECT 1 FROM reported WHERE id = ? AND who = ?', id, who).toArray().length) return { ok: true }; q.exec('INSERT INTO reported VALUES (?, ?)', id, who); q.exec('UPDATE log SET reports = reports + 1 WHERE id = ?', id); return { ok: true }; }
   wipe(id) { if (Number.isInteger(id)) this.ctx.storage.sql.exec('DELETE FROM log WHERE id = ?', id); return { ok: true }; }
 
+  /* ---- talk ---- */
+  say(ws, me, raw, now) {
+    const no = (x) => this.send(ws, { t: 'sx', x }), text = Array.from(String(raw || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069<>]/g, ' ').replace(/[\u0300-\u036f]{2,}/g, '').replace(/\s+/g, ' ').trim()).slice(0, 80).join(''), sql = this.ctx.storage.sql; if (!text || !me.h) return;
+    const q = (me.q || []).filter((t) => now - t < 60000), h = sql.exec('SELECT until FROM hush WHERE who = ?', me.h).toArray()[0];
+    if (h && h.until > now) return no('Other hikers reported what you said, so you can only wave for a while.');
+    if (q.length >= 8 || now - (q.at(-1) || 0) < 1500) return no('Catch your breath: wait a moment before the next one.'); if (text === me.lx && now - (q.at(-1) || 0) < 30000) return no('You just said that.');
+    const why = badTalk(text); if (why) return no(why);
+    q.push(now); me.q = q; me.lx = text; this.keep(ws, me); const id = sql.exec('INSERT INTO said (name, text, who, at) VALUES (?, ?, ?, ?) RETURNING id', me.n, text, me.h, now).one().id, m = { t: 's', id: me.id, m: id, x: text };
+    this.send(ws, m); for (const [w, a] of this.others(ws, me)) if (Math.abs(a.s - me.s) < EAR || (me.g && a.g === me.g)) this.send(w, m); this.tidy(now);
+  }
+  tell(ws, me, id, now) {                                 // three different people within a day: the speaker can only wave for an hour
+    const sql = this.ctx.storage.sql, r = sql.exec('SELECT who FROM said WHERE id = ?', id).toArray()[0]; if (!r || !me.h || r.who === me.h) return; sql.exec('UPDATE said SET flag = flag + 1 WHERE id = ?', id); sql.exec('INSERT OR REPLACE INTO tells VALUES (?, ?, ?)', r.who, me.h, now);
+    if (sql.exec('SELECT COUNT(*) n FROM tells WHERE who = ? AND at > ?', r.who, now - 864e5).one().n >= 3) sql.exec('INSERT INTO hush VALUES (?, ?) ON CONFLICT(who) DO UPDATE SET until = MAX(until, excluded.until)', r.who, now + 36e5);
+  }
+  tidy(now) { const sql = this.ctx.storage.sql; sql.exec('DELETE FROM said WHERE (flag = 0 AND at < ?) OR at < ?', now - KEEP, now - 2592e6); sql.exec('DELETE FROM tells WHERE at < ?', now - 864e5); sql.exec('DELETE FROM hush WHERE until < ?', now); this.ctx.waitUntil(this.ctx.storage.getAlarm().then((a) => a || this.ctx.storage.setAlarm(now + KEEP + 5000))); }
+  async alarm() { const now = Date.now(); this.ctx.storage.sql.exec('DELETE FROM said WHERE flag = 0 AND at < ?', now - KEEP); if (this.ctx.storage.sql.exec('SELECT COUNT(*) n FROM said WHERE flag = 0').one().n) await this.ctx.storage.setAlarm(now + KEEP); }
+  reports() { return this.ctx.storage.sql.exec('SELECT id, name, text, at, flag FROM said WHERE flag > 0 ORDER BY id DESC LIMIT 100').toArray(); }
+  judge(id, hush) { const sql = this.ctx.storage.sql, r = Number.isInteger(id) && sql.exec('SELECT who FROM said WHERE id = ?', id).toArray()[0]; if (!r) return { ok: true }; if (hush) sql.exec('INSERT OR REPLACE INTO hush VALUES (?, ?)', r.who, Date.now() + 6048e5); else sql.exec('DELETE FROM tells WHERE who = ?', r.who); sql.exec('DELETE FROM said WHERE id = ?', id); return { ok: true }; }
+
   /* ---- players ---- */
   async fetch(req) {
     const all = this.ctx.getWebSockets(), ip = req.headers.get('CF-Connecting-IP') || ''; if (all.length >= MAX) return new Response('full', { status: 503 });
     if (all.filter((w) => this.at(w)?.ip === ip).length >= 6) return new Response('too many', { status: 429 });
-    const [client, server] = Object.values(new WebSocketPair()); this.ctx.acceptWebSocket(server); this.keep(server, { id: crypto.randomUUID().slice(0, 8), ip, n: '', s: 0, d: 1, v: 0, st: 0, g: '', r: 0, c: 0, w: 0 }); return new Response(null, { status: 101, webSocket: client });
+    const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ft-talk|' + ip)))].slice(0, 10).map((x) => x.toString(16).padStart(2, '0')).join('');      // talk is tied to this, never to the address itself
+    const [client, server] = Object.values(new WebSocketPair()); this.ctx.acceptWebSocket(server); this.keep(server, { id: crypto.randomUUID().slice(0, 8), ip, h, n: '', s: 0, d: 1, v: 0, st: 0, g: '', r: 0, c: 0, w: 0 }); return new Response(null, { status: 101, webSocket: client });
   }
+  // animals (the owner's animal mode) carry no name, are only ever sent to players close by, and only to games new enough to draw them
+  sees(from, to, near) { return !from.b || (near && to.vv >= 2); }
   at(ws) { try { return ws.deserializeAttachment(); } catch { return null; } }
   keep(ws, a) { ws.serializeAttachment(a); }
   send(ws, m) { try { ws.send(JSON.stringify(m)); } catch { /* gone */ } }
-  others(ws, me, all) { const r = []; for (const w of this.ctx.getWebSockets()) { if (w === ws) continue; const a = this.at(w); if (a?.n && (all || Math.abs(a.s - me.s) < NEAR || (me.g && a.g === me.g))) r.push([w, a]); } return r; }
-  pub(a, me) { return [a.id, a.n, Math.round(a.s), a.d, a.v, a.st, me.g && a.g === me.g ? 1 : 0]; }
-  webSocketMessage(ws, raw) {
+  others(ws, me, all) { const r = []; for (const w of this.ctx.getWebSockets()) { if (w === ws) continue; const a = this.at(w); if (!a?.n) continue; const near = Math.abs(a.s - me.s) < NEAR; if ((all || near || (me.g && a.g === me.g)) && (all ? this.sees(a, me, near) : this.sees(me, a, near))) r.push([w, a]); } return r; }
+  pub(a, me) { return a.b ? [a.id, '', Math.round(a.s * 10) / 10, a.d, a.v, a.st, 0, a.b, a.o || 0, a.y || 0] : [a.id, a.n, Math.round(a.s), a.d, a.v, a.st, me.g && a.g === me.g ? 1 : 0]; }
+  async webSocketMessage(ws, raw) {
     if (typeof raw !== 'string' || raw.length > 9000) return; const me = this.at(ws); if (!me) return; const now = Date.now();
     if (now - me.w > 10000) { me.w = now; me.c = 0; } if (++me.c > 30) { if (me.c > 90) ws.close(1008, 'too fast'); else this.keep(ws, me); return; }        // at most 30 messages in 10 s
     let m; try { m = JSON.parse(raw); } catch { return; } const num = (v, a, b) => (Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : a);
     const code = (g) => (/^[A-Z0-9]{4,8}$/.test(String(g || '')) ? String(g) : '');
     if (m.t === 'hi') {
-      me.n = cleanName(m.name); me.s = num(m.s, 0, 4e6); me.d = +m.d < 0 ? -1 : 1; me.g = code(m.g); me.r = now; const look = JSON.stringify(m.look || {}); if (look.length < 8000) this.ctx.storage.sql.exec('INSERT OR REPLACE INTO looks VALUES (?, ?)', me.id, look);
+      me.vv = Math.round(num(m.v, 1, 9));
+      if (m.b) {                                          // only the owner may be an animal: the key is checked with the showcase worker, never stored
+        const kind = /^[a-z]{2,12}$/.test(String(m.b)) ? String(m.b) : '', ok = kind && !me.n && (await ownerKey(String(m.k || ''), this.env)); if (!ok) { this.send(ws, { t: 'no' }); return; }
+        me.n = '~'; me.b = kind; me.s = num(m.s, 0, 4e6); me.d = 1; me.g = ''; me.o = num(m.o, -300, 300); me.y = num(m.y, -7, 7); me.r = Date.now(); this.keep(ws, me); this.send(ws, { t: 'w', id: me.id, name: '' }); this.roster(ws, me); for (const [w, a] of this.others(ws, me)) this.send(w, { t: 'p', p: [this.pub(me, a)] }); return;
+      }
+      if (me.b) return; me.n = cleanName(m.name); me.s = num(m.s, 0, 4e6); me.d = +m.d < 0 ? -1 : 1; me.g = code(m.g); me.r = now; const look = JSON.stringify(m.look || {}); if (look.length < 8000) this.ctx.storage.sql.exec('INSERT OR REPLACE INTO looks VALUES (?, ?)', me.id, look);
       this.keep(ws, me); this.send(ws, { t: 'w', id: me.id, name: me.n }); this.roster(ws, me); for (const [w, a] of this.others(ws, me)) this.send(w, { t: 'p', p: [this.pub(me, a)] }); return;
     }
     if (!me.n) return;
     if (m.t === 'p') {
-      me.s = num(m.s, 0, 4e6); me.d = +m.d < 0 ? -1 : 1; me.v = Math.round(num(m.v, 0, 40) * 100) / 100; me.st = Math.round(num(m.st, 0, 9)); const due = now - me.r > 20000; if (due) me.r = now; this.keep(ws, me);
+      me.s = num(m.s, 0, 4e6); me.d = +m.d < 0 ? -1 : 1; me.v = Math.round(num(m.v, 0, 40) * 100) / 100; me.st = Math.round(num(m.st, 0, 9)); if (me.b) { me.o = Math.round(num(m.o, -300, 300) * 10) / 10; me.y = Math.round(num(m.y, -7, 7) * 100) / 100; } const due = now - me.r > 20000; if (due) me.r = now; this.keep(ws, me);
       for (const [w, a] of this.others(ws, me)) this.send(w, { t: 'p', p: [this.pub(me, a)] }); if (due) this.roster(ws, me); return;
     }
+    if (me.b) { if (m.t === 'a') { const k = Math.round(num(m.k, 0, 9)); for (const [w] of this.others(ws, me)) this.send(w, { t: 'a', id: me.id, k }); this.keep(ws, me); } else if (m.t !== 'need') return; }      // an animal has no looks, groups or waves
+    if (m.t === 's') { this.keep(ws, me); return this.say(ws, me, m.x, now); } if (m.t === 'rep') { this.keep(ws, me); if (Number.isInteger(m.m)) this.tell(ws, me, m.m, now); return; }
     if (m.t === 'g') { me.g = code(m.g); this.keep(ws, me); this.roster(ws, me); return; }
     if (m.t === 'look') { const look = JSON.stringify(m.look || {}); if (look.length < 8000) this.ctx.storage.sql.exec('INSERT OR REPLACE INTO looks VALUES (?, ?)', me.id, look); me.n = cleanName(m.name || me.n); this.keep(ws, me); for (const [w] of this.others(ws, me)) this.send(w, { t: 'l', id: me.id, look: JSON.parse(look) }); return; }
     if (m.t === 'need' && typeof m.id === 'string') { const r = this.ctx.storage.sql.exec('SELECT look FROM looks WHERE id = ?', m.id.slice(0, 8)).toArray()[0]; if (r) this.send(ws, { t: 'l', id: m.id.slice(0, 8), look: JSON.parse(r.look) }); return; }

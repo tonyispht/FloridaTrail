@@ -1,7 +1,7 @@
-// Visitor counting through the AI Showcase owner counter (same worker, site "florida"; off until BACKEND is true).
+// Visitor counting on the Florida Trail server (worker/stats.js).
 // Everyone's visit is counted; only the owner, signed in on tonyispht.github.io, ever sees the numbers.
 import { openDashboard } from './dashboard.js';
-const API = 'https://ai-showcase-api.tonyispht.workers.dev', SITE = 'florida';
+const API = 'https://florida-trail.tonyispht.workers.dev', SITE = 'florida';
 const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const adminKey = () => get('adminKey') || '';

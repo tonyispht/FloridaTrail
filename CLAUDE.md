@@ -63,7 +63,9 @@ hostels, groceries and outfitters is in `src/towns.js` (keyed by the town mile i
 - `D.surfaceAt(mi)` = [mile, kind, land], kinds 0 footpath 1 sand road 2 road shoulder 3 paved path 4 rail trail 5 levee 6 beach. `D.META.bridges` + `src/bridges.js`.
 - `src/fauna.js` (alligators, snakes, tortoise, armadillo, manatee, birds), `src/beast.js` (bear, panther, hog, cow), `src/landmarks.js` SITES, `src/moments.js`, `src/pieces.js` (`way` = only in that direction).
 - `src/roads.js`: `cls` dirt/road/rail/hwy (hwy = overpass above the trail). `src/trailmap.js` + `src/florida.js` = the map.
-- `BACKEND = false` in `src/util.js`: no leaderboard, visits, telemetry or multiplayer. Never point this game at the A.T. worker or post as 'appalachian'.
+- **Server**: Worker `florida-trail` (`worker/trail.js` rooms, chat, registers, tracker; `worker/stats.js` `/api/*` visits, pings, events, dashboard, leaderboard), D1 `florida-trail-db`, Durable Object `TrailRoom`, secret `SALT`, service binding `SHOWCASE` to `ai-showcase-api`, used only to check the owner's admin key. Changing `worker/` needs a deploy. `BACKEND` in `src/util.js` switches all of it. Never point this game at the A.T. worker or post as 'appalachian'.
+- **Owner tools** (need `adminKey` in localStorage, shared with the A.T. game and AI Showcase because all are on tonyispht.github.io): corner chip and in-game dashboard (`visits.js`, `dashboard.js`, Shift+D), `dashboard.html`, animal mode (`menagerie.js` KINDS, Florida animals; `shellBeast` wraps `fauna.js` models), reported talk in the 👥 panel. Developer mode: open once with `#dev=<key>` (same key as the A.T. game; stored per game).
+- `smallwild.js`: small animals by the trail, `who()` = which and when. Local server test: `npx wrangler dev` in `worker/` with `OWNER_URL`, and `?net=http://127.0.0.1:8799`.
 - Storage keys start with `ft-`. The clock shifts one hour at mile 881.45 (Central Time).
 - Trail data is rebuilt with `tools/ft/*.py` (order in README). `build_data.py` must be followed by `build_logistics.py`.
 - `damascus.js`, `festival.js`, `lakes.js`, `places.js`, `sections.js` are empty stubs kept for imports.

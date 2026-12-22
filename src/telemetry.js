@@ -4,7 +4,7 @@ import { PREVIEW, BACKEND } from './util.js';
 // Nothing personal is sent: a random browser ID (hashed by the worker), device type, graphics level, mile, character looks,
 // and (with events) the hiker's trail name, day, miles and the referring site's name.
 // The owner's own browser (adminKey saved), bots, ?test and ?trailer are never counted.
-const API = 'https://ai-showcase-api.tonyispht.workers.dev', SITE = 'florida';
+const API = 'https://florida-trail.tonyispht.workers.dev', SITE = 'florida';
 const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2));
