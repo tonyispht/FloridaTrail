@@ -129,7 +129,8 @@ export function groundH(x, z, info) {
   return h;
 }
 const WI = {};
-export function waterAt(x, z) { const h = groundH(x, z, WI); return { depth: Math.max(0, WI.w - h), y: WI.w, sd: WI.sd }; }      // standing water at a point: its depth and level
+export function waterAt(x, z) { const h = groundH(x, z, WI); for (const p of pads) if (p.pool && p.pool(x, z) && p.wy > h) return { depth: p.wy - h, y: p.wy, sd: -4 };      // the walled springs and sinks
+  return { depth: Math.max(0, WI.w - h), y: WI.w, sd: WI.sd }; }      // standing water at a point: its depth and level
 // habitat at a point, with the map's 33 m squares broken up into natural edges
 export function habXZ(x, z) { const f = D.habFine(D.latOf(z), D.lonOf(x)); if (f > 18) return f; const h = D.habFine(D.latOf(z + (noise2(x * 0.05 + 3, z * 0.05) - 0.5) * 34), D.lonOf(x + (noise2(x * 0.05, z * 0.05 + 7) - 0.5) * 34)) || H.flatwoods; return h > 18 ? H.scrub : h; }
 

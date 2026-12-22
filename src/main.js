@@ -155,6 +155,7 @@ headlamp.position.set(0.1, 0.12, 0); camera.add(headlamp, headlamp.target); head
 scene.add(camera);
 const post = new Post(renderer);
 const audio = makeAudio();
+let swimOn = false, swimK = 0, swimSaid = 0;                              // out of your depth: 0 = on your feet, 1 = swimming
 let tour = null, world, trail, fx, creeks, lakes, bridges, wildlife, smallWild, fauna, water, jumpY = 0, jumpV = 0, jumped = false, wade = { depth: 0, y: 0, sd: 99 }, nightNow = 0, sunNow = { rise: 6.1, set: 20.4, high: 0.92 }, tempNow = 60, seasonNow = { bare: 0, fresh: 0, autumn: 0, snow: 0 };
 
 // drifting motes by day, fireflies by night
@@ -338,9 +339,11 @@ function setWalking(v) {
   $('walk').classList.toggle('stop', walking);
 }
 
+let swimHip = 0.95; const swimSurf = () => (wade.depth > 0 ? wade.y + (water?.on ? water.height(P.x, P.z) : 0) : groundH(P.x, P.z));
 // a jump: straight up, and down with a splash if there is water under you
 function hop() {
   if (jumped || mode !== 'hike' || !(started || TEST) || fall || rescue || townWalk || beastNow()) { if (beastNow()) hikers?.act?.('jump'); return; }
+  if (swimOn) { water?.splash(P.x, P.z, 0.4); wetSound(0.4, 0); return; }
   jumped = true; jumpY = 0.001; jumpV = (S.energy < 12 && S.mode !== 'peaceful' ? 2.1 : 3.1) * (1 - 0.35 * clamp(wade.depth / 0.9, 0, 1)); if (wade.depth > 0.05) { water?.splash(P.x, P.z, 0.1 + 0.2 * clamp(wade.depth, 0, 1)); wetSound(0.35, 0); }
 }
 const wetSound = (e, d) => { if (e > 0.05) audio.animal('aplop', 1.25 - 0.55 * Math.min(1, e), Math.min(1, 0.25 + e) * Math.min(1, 5 / (4 + d)), 0, Math.min(1, d / 60)); if (e > 0.5) audio.step(false, 1, 0, true); };
@@ -352,7 +355,11 @@ function tickWater(dt) {
   if (water.on && wade.depth > 0.02 && !jumped && !townWalk && mode !== 'camp') {
     const dep = wade.depth, legs = Math.min(1, dep / 0.35), st = moving ? 0.3 : 0.02, bs = beastNow();
     if (bs) { const r = clamp((self?.h || 0.5) * 0.3, 0.05, 0.32); water.body('me', P.x + fx * r, P.z + fz * r, r, clamp(dep / 0.2, 0.3, 1)); water.body('me2', P.x - fx * r, P.z - fz * r, r * 0.8, clamp(dep / 0.2, 0.2, 0.8)); }
-    else {
+    else if (swimOn) {                                                  // your body pushes a bow wave, each stroke pulls and each kick boils
+      const f = player?.gait.fl || 0, p = player?.gait.swP || 0, on = moving ? 1 : 0; water.body('me', P.x + fx * 0.38 * f, P.z + fz * 0.38 * f, 0.2, 0.75); water.body('me2', P.x - fx * 0.3 * f, P.z - fz * 0.3 * f, 0.15, 0.5);
+      for (const i of [-1, 1]) { const w = 0.2 + 0.45 * Math.sin(Math.PI * Math.min(1, p / 0.55)), a = 0.75 - p * 0.8; water.body('hand' + i, P.x + fz * w * i + fx * (on ? a : 0.2), P.z - fx * w * i + fz * (on ? a : 0.2), 0.07, on ? 0.8 : 0.35); }
+      if (on && p > 0.74 && tickWater.k < 0.74) { water.splash(P.x - fx * 0.85, P.z - fz * 0.85, 0.12 + (running ? 0.12 : 0), -fx * 0.3, -fz * 0.3); wetSound(0.12, 1); } tickWater.k = p;
+    } else {
       for (const i of [-1, 1]) { const q = Math.sin(phase + (i > 0 ? Math.PI : 0) + (moving ? 0 : t * 0.7)) * st; water.body('leg' + i, P.x + fz * 0.1 * i + fx * q, P.z - fx * 0.1 * i + fz * q, 0.085, 0.45 + 0.55 * legs); }
       if (dep > 0.55) water.body('hips', P.x, P.z, 0.19, clamp((dep - 0.5) * 3, 0, 1));
       const f = Math.floor(phase / Math.PI); if (moving && f !== tickWater.f) { tickWater.f = f; const i = f % 2 ? 1 : -1, e = (dep < 0.3 ? 0.10 : 0.05) + (running ? 0.16 : 0) + Math.min(0.05, curSpeed * 0.01); water.splash(P.x + fz * 0.1 * i + fx * 0.32, P.z - fx * 0.1 * i + fz * 0.32, e, fx * curSpeed * 0.4, fz * curSpeed * 0.4); }      // each step comes down with a slap
@@ -391,7 +398,7 @@ let dog = null;
 function ensureDog() {
   const k = S.dog?.kind;
   if (!k || !DOGS[k]) { if (dog) { dog.dispose(); dog = null; } return; }
-  if (!dog || dog.kind !== k) { dog?.dispose(); dog = new Dog(scene, k, groundH); dog.camera = camera; }
+  if (!dog || dog.kind !== k) { dog?.dispose(); dog = new Dog(scene, k, (x, z) => { const w = waterAt(x, z); return w.depth > 0.42 ? w.y - 0.42 : groundH(x, z); }); dog.camera = camera; }
 }
 function dogRules() {
   if (!S.dog) return;
@@ -408,7 +415,7 @@ function advance(dt) {
   const d = dir(), g = clamp(D.gradeAt(S.s) * d, -0.45, 0.45);
   const tired = 1 - Math.max(0, 30 - S.energy) / 100;
   const peace = S.mode === 'peaceful', fk = S.type === 'fkt';
-  const base = tobler(g) * (beastNow() ? 1.35 : 1) * tired * (peace ? 1 : U.speedFactor(S)) * (fk ? 1.9 : 1) * (cfg.hs || 1) * (0.94 + 0.12 * legs) * (peace ? 1 : 1 - 0.1 * snowA - 0.3 * blizA) * (peace ? 1 : boozeK() * needK()) * (1 - 0.62 * clamp(wade.depth / 0.75, 0, 1)) * (D.surfaceAt(mile())[1] === 6 ? 0.88 : 1);    // wading a swamp and soft sand are slow; a buzz or a hangover slows you
+  const base = tobler(g) * (beastNow() ? 1.35 : 1) * tired * (peace ? 1 : U.speedFactor(S)) * (fk ? 1.9 : 1) * (cfg.hs || 1) * (0.94 + 0.12 * legs) * (peace ? 1 : 1 - 0.1 * snowA - 0.3 * blizA) * (peace ? 1 : boozeK() * needK()) * waterPace() * (D.surfaceAt(mile())[1] === 6 ? 0.88 : 1);    // wading a swamp and soft sand are slow; a buzz or a hangover slows you
   const runK = running ? clamp(2.5 - Math.max(0, g) * 6 - Math.max(0, -g - 0.15) * 4, 1.35, 2.5) : 1;   // a jog: slower up steep ground and down very steep ground
   curSpeed = base * cfg.pace * runK;
   const before = S.s, p0 = J.progress(S, mile(), D.META.total), y0 = D.eleAt(S.s), ev = trailerOn || beastNow() ? null : trail.next(curSpeed * dt);
@@ -497,17 +504,18 @@ function roamWalk(dt) {
   const hAt = (d) => groundH(x + fx * d, z + fz * d);
   const slope = (hAt(1.5) - h0) / 1.5; roam.slope = slope;
   const drop1 = h0 - hAt(1.1), drop4 = h0 - hAt(4);
-  if (drop4 > 6.4 && t - edgeT > 12 && drop1 < 1.4) { edgeT = t; toast('⚠️ Cliff edge', 'the ground falls away right in front of you. Turn back!', 5); }
+  const afloat = swimOn || waterAt(x + fx * 1.5, z + fz * 1.5).depth > 0.9;                     // no cliffs or climbs under water
+  if (!afloat && drop4 > 6.4 && t - edgeT > 12 && drop1 < 1.4) { edgeT = t; toast('⚠️ Cliff edge', 'the ground falls away right in front of you. Turn back!', 5); }
   for (const p of pads) {
-    const no = p.block?.(x, z, x + fx * 0.6, z + fz * 0.6) || (p.lake && p.avoid(x + fx * 1.2, z + fz * 1.2, 0) && hAt(1.2) < h0 && 'The water gets deep here');
+    const no = p.block?.(x, z, x + fx * 0.6, z + fz * 0.6) || (p.lake && !p.pool && p.avoid(x + fx * 1.2, z + fz * 1.2, 0) && hAt(1.2) < h0 && 'The water gets deep here');
     if (no) { setWalking(false); toast(no, 'turn around or tap ↩ Trail', 3); return; }
   }
-  if (drop1 > 1.4 && drop4 > 6.4 && beastNow()) { setWalking(false); toast('Cliff edge', 'even a bear would stop here', 3); return; }
-  if (drop1 > 1.4 && drop4 > 6.4) return startFall(fx, fz, h0);                  // over the edge
-  if (slope > 1.7) { setWalking(false); toast('Too steep to climb', 'find another way up', 3); return; }
+  if (!afloat && drop1 > 1.4 && drop4 > 6.4 && beastNow()) { setWalking(false); toast('Cliff edge', 'even a bear would stop here', 3); return; }
+  if (!afloat && drop1 > 1.4 && drop4 > 6.4) return startFall(fx, fz, h0);                  // over the edge
+  if (!swimOn && slope > 1.7) { setWalking(false); toast('Too steep to climb', 'find another way up', 3); return; }
   const slope6 = (hAt(6) - h0) / 6;                                               // judge the pace by the lie of the land over a few strides, not every bump (the off-trail ground is bumpy)
-  const peace = S.mode === 'peaceful', g = clamp(slope6 / D.VEX, -0.3, 0.3), tired = 1 - Math.max(0, 30 - S.energy) / 100;
-  const base = tobler(g) * (beastNow() ? 1.35 : 1) * tired * (peace ? 1 : U.speedFactor(S) * boozeK() * needK()) * (cfg.hs || 1) * 0.88;   // bushwhacking: a little slower than the trail
+  const peace = S.mode === 'peaceful', g = swimOn ? 0 : clamp(slope6 / D.VEX, -0.3, 0.3), tired = 1 - Math.max(0, 30 - S.energy) / 100;
+  const base = tobler(g) * (beastNow() ? 1.35 : 1) * tired * (peace ? 1 : U.speedFactor(S) * boozeK() * needK()) * (cfg.hs || 1) * 0.88 * waterPace();   // bushwhacking: a little slower than the trail
   const runK = running ? 1.6 : 1;
   curSpeed = base * cfg.pace * runK;
   const step = curSpeed * dt, nx = x + fx * step, nz = z + fz * step, n = nearest(nx, nz, 320);
@@ -522,7 +530,8 @@ function roamWalk(dt) {
   else { S.water = U.cap(S); S.energy = 100; }
   settleBody(step, dy); stumbles(miles);
   phase += dt * Math.min(2.5, 1.25 + curSpeed * 0.28) * Math.PI;
-  if (Math.floor(phase / Math.PI) !== advance.k) { advance.k = Math.floor(phase / Math.PI); audio.step(false, 0, ATM.uSnow.value, running); }
+  if (Math.floor(phase / Math.PI) !== advance.k) { advance.k = Math.floor(phase / Math.PI); if (!swimOn) audio.step(false, clamp(wade.depth * 5, 0, 1), ATM.uSnow.value, running); }
+  if (wade.depth > 0.12) { S.wet = Math.min(1, Math.max(S.wet || 0, wade.depth * 1.4)); if (!peace) S.energy = Math.max(0, S.energy - miles * Math.min(1.4, wade.depth) * 6 * U.drainFactor(S)); if (swimOn) S.smell = Math.max(0, (S.smell || 0) - dt * 0.4); }
   if (n.d < 0.9 && !steerIn() && roam.t > 1.5) endRoam(n);
 }
 // no water, no energy: first warnings, then you black out and wake up in hospital (Real Hike only; Peaceful never gets here)
@@ -811,6 +820,8 @@ function privyAhead(sign) {
   return best;
 }
 
+// how much the water slows you: more the deeper you wade; swimming is a steady breaststroke
+function waterPace() { return beastNow() ? 1 - 0.3 * clamp(wade.depth / 0.75, 0, 1) : swimOn ? 0.6 : 1 - 0.62 * clamp(wade.depth / 0.75, 0, 1); }
 // the bathroom trip itself: walks, poses and waits are driven by step(), so time-lapse and tests work
 let bath = null, bathSpot = null, bathMarks = [];
 const bathWait = (sec) => new Promise((r) => { bath.waits.push({ t: sec, r }); });
@@ -1632,7 +1643,7 @@ function step(dt) {
   const wob = clamp(S.buzz / 6, 0, 1) * (mode === 'hike' ? 1 : 0.4), sway = Math.sin(t * 0.83) * 0.06 * wob + Math.sin(t * 2.1) * 0.02 * wob;   // a few drinks in, the world tilts
   const bob = walking ? Math.min(1, curSpeed) : 0;
   camera.position.set(P.x + Math.cos(heading) * Math.sin(phase) * 0.035 * bob, 0, P.z - Math.sin(heading) * Math.sin(phase) * 0.035 * bob);
-  camera.position.y = groundH(P.x, P.z) + jumpY + 1.68 + Math.abs(Math.sin(phase)) * 0.055 * bob;
+  camera.position.y = lerp(groundH(P.x, P.z) + 1.68, swimSurf() + 0.24 + Math.sin(t * 1.6) * 0.02, swimK) + jumpY + Math.abs(Math.sin(phase)) * 0.055 * bob;
   camera.rotation.set(Math.atan(gradeS) * (gradeS < 0 ? 0.5 : 0.22) - 0.03 + pitchOff, heading + yawOff + sway, Math.sin(phase) * 0.004 * bob + sway * 0.8, 'YXZ');
   if (mode === 'camp' && active) {
     const v = active.views[camp.type === 'eat' ? 'eat' : 'sleep'];
@@ -1657,7 +1668,11 @@ function step(dt) {
   // you, and the camera behind you
   const third = cfg.view === 'third' && mode !== 'camp' && !!player;
   if (player) {
-    const gy = groundH(P.x, P.z), moving = (walking && mode === 'hike') || !!townWalk;
+    let gy = groundH(P.x, P.z); const moving = (walking && mode === 'hike') || !!townWalk;
+    { const Hh = player.height || 1.75, was = swimOn; swimOn = !townWalk && !bathSpot && !townScene && !fall && !rescue && !beastNow() && (mode === 'hike' || mode === 'event') && wade.depth > Hh * (swimOn ? 0.66 : 0.75);      // over your chest: your feet leave the bottom
+      if (swimOn && !was) { jumpY = jumpV = 0; jumped = false; water?.splash(P.x, P.z, 0.22); wetSound(0.3, 0); if (!swimSaid) { swimSaid = 1; toast('🏊 Swimming', 'your pack floats. Stop to tread water', 4); } }
+      swimK += ((swimOn ? 1 : 0) - swimK) * Math.min(1, dt * 3); if (swimK < 0.004) swimK = 0; if (swimK === 0 && !bathSpot) { player.group.updateMatrixWorld(true); swimHip = player.bones.hips.getWorldPosition(lampP).y - player.group.position.y; }
+      if (swimK > 0) { const sy = swimSurf(), fl = player.gait.fl || 0; gy = lerp(gy, Math.max(gy, lerp(sy - 0.8 * Hh, sy - 0.1 - swimHip, fl)), smooth(0, 1, swimK)); } }
     const TS = townWalk ? townWalk.cur : bathSpot || townScene?.stand;
     const lean = !TS && !roam && !fall ? Math.sin(t * 0.7) * 0.45 * wob : 0;          // weaving across the trail
     player.group.position.set(TS ? TS.x : P.x + Math.cos(heading) * lean, TS ? TS.y : fall ? fall.y : gy + jumpY, TS ? TS.z : P.z - Math.sin(heading) * lean);
@@ -1681,10 +1696,10 @@ function step(dt) {
     const reach = clamp((1.9 - Math.abs(yawOff)) / 0.6, 0, 1), fresh = drag || t - lastInput < 6 ? 1 : 0, gwK = mode === 'hike' ? reach * fresh : 0;
     const gwY = trailerOn ? 0 : clamp(yawOff, -1.3, 1.3) * gwK, gwP = trailerOn ? 0 : clamp(pitchOff, -0.6, 0.6) * gwK, gk = Math.min(1, dt * 7);
     gazeY += (gwY - gazeY) * gk; gazeP += (gwP - gazeP) * gk;
-    if (third) player.update(dt, { cheer: cheerT > 0.4 ? 0.75 : 0, gaze: [gazeY, gazeP], speed: fall ? 0 : townWalk ? townWalk.v || 3.4 : moving ? Math.min(curSpeed, 6) : 0, run: running && moving, grade: roam ? (roam.slope || 0) / D.VEX : D.gradeAt(S.s) * dir(), load: clamp((U.weight(S) - 15) / 30, 0, 1), talk: mode === 'event' && !townWalk && !bath, squat: !townWalk && bathSpot?.squat || 0, dig: !!bathSpot?.dig });
+    if (third) player.update(dt, { swim: swimOn ? 1 : 0, cheer: cheerT > 0.4 ? 0.75 : 0, gaze: [gazeY, gazeP], speed: fall ? 0 : townWalk ? townWalk.v || 3.4 : moving ? Math.min(curSpeed, 6) : 0, run: running && moving, grade: roam ? (roam.slope || 0) / D.VEX : D.gradeAt(S.s) * dir(), load: clamp((U.weight(S) - 15) / 30, 0, 1), talk: mode === 'event' && !townWalk && !bath, squat: !townWalk && bathSpot?.squat || 0, dig: !!bathSpot?.dig });
     if (third) {
       const yaw = heading + yawOff + sway, pitch = clamp((trailerOn ? -0.16 : CAM_PITCH) + pitchOff * 0.9, -1.15, 0.55), cp = Math.cos(pitch);
-      const ty = gy + jumpY * 0.55 + (self ? self.h : player.height * 0.86);
+      const ty = lerp(groundH(P.x, P.z) + jumpY * 0.55 + (self ? self.h : player.height * 0.86), swimSurf() + 0.5, self ? 0 : swimK);
       camY = camY === null || Math.abs(camY - ty) > 3 ? ty : lerp(camY, ty, Math.min(1, dt * 5));
       // when someone is talking to you, look past your shoulder at them
       let tx = P.x, tz = P.z, dist = cfg.camDist * (self ? self.k.far : 1);
@@ -1695,7 +1710,7 @@ function step(dt) {
       } else shoulder = lerp(shoulder, 0, Math.min(1, dt * 2));
       tx += Math.cos(yaw) * shoulder; tz -= Math.sin(yaw) * shoulder;
       camera.position.set(tx + Math.sin(yaw) * cp * dist, camY - Math.sin(pitch) * dist, tz + Math.cos(yaw) * cp * dist);
-      const floor = groundH(camera.position.x, camera.position.z) + 0.4;
+      const fw = waterAt(camera.position.x, camera.position.z), floor = Math.max(groundH(camera.position.x, camera.position.z) + 0.4, fw.depth > 0.3 ? fw.y + 0.3 : -1e9);
       if (camera.position.y < floor) { camera.position.y = floor; camera.lookAt(tx, camY, tz); }
       else camera.rotation.set(pitch, yaw, 0, 'YXZ');
     }
