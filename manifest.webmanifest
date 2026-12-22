@@ -1,0 +1,39 @@
+{
+ "id": "./",
+ "name": "Florida Trail: A Thru-Hike",
+ "short_name": "Florida Trail",
+ "description": "Walk all 1,111.9 miles of the Florida Trail.",
+ "start_url": "./",
+ "scope": "./",
+ "display": "fullscreen",
+ "display_override": [
+  "fullscreen",
+  "standalone"
+ ],
+ "orientation": "any",
+ "background_color": "#14201a",
+ "theme_color": "#14201a",
+ "categories": [
+  "games"
+ ],
+ "icons": [
+  {
+   "src": "assets/icon/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "assets/icon/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "assets/icon/mask-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

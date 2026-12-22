@@ -1,0 +1,675 @@
+// Everything that happens along the way: setup, water, towns, people, animals, journal and planner.
+import * as L from '../data/logistics.json';
+import * as J from './journey.js';
+import * as U from './supplies.js';
+import * as Gear from './gear.js';
+import { gearSheet } from './gearui.js';
+import * as C from './culture.js';
+import { itinerary, toCSV } from './planner.js';
+import { bear, cooler, post, patch, blowdown } from './critters.js';
+import { gator, coiled } from './fauna.js';
+import { makeMoments, MOMENTS, wild } from './moments.js';
+import { hiker } from './people/crowd.js';
+import { groundH } from './world.js';
+import { clamp, PREVIEW, BACKEND, KEYX } from './util.js';
+import { TOWNS, PRICE } from './towns.js';
+import { fktLook } from './people/looks.js';
+import { makeRoads } from './roads.js';
+import { SNAP, ROADS } from './crossings.js';
+import { DOGS, petWords } from './dog.js';
+import { PIECES, atPiece } from './pieces.js';
+import { HIKER_PRESETS, presetById } from './presets.js';
+import { track } from './telemetry.js';
+import { town } from './damascus.js';
+import * as N from './net.js';
+import { makeFestival } from './festival.js';
+import { DRINKS, buzzWord, BAR_LINE, PURIST, AQUA, NO_RUSH_TOWNS, NO_RUSH_TALK, NO_RUSH_HELLO, TENT_SAYINGS } from './townlife.js';
+const PREVIEWLOG = () => PREVIEW || (!!navigator.webdriver && !/[?&]net=/.test(location.search));                  // the preview build reads the shared registers but never writes in them
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const row = (a, b) => `<div class="row"><span>${a}</span><b>${b}</b></div>`;
+const LEVEL = ['limited resupply', 'partial resupply', 'full resupply'], FOOD_CAP = [4, 8, 14];
+const SKIP_CALM = new Set(['bear', 'gator', 'fork', 'snake']);
+const STANDOFF = { town: 11, hiker: 3.2, magic: 3.4, fork: 4.5, bear: 12, gator: 8.5, piece: 8, snake: 4.2, forage: 2.6, crew: 5 };
+
+export function createTrail(G) {
+  const { D, scene } = G, MI = D.MI, TOTAL = D.META.total;
+  const towns = L.towns.map(([m, name, level]) => ({ kind: 'town', m, name, level }));
+  // where the public data has no water for a long way, add small sources and say that they are unmapped
+  const water = [];
+  let prev = 0;
+  for (const [m, name, src] of [...L.water, [TOTAL, '', 'end']]) {
+    const gap = m - prev;
+    if (gap > 9) for (let i = 1, n = Math.ceil(gap / 7); i < n; i++) water.push([+(prev + gap * i / n).toFixed(1), 'trickle (not a mapped source)', 'unmapped']);
+    if (src !== 'end') water.push([m, name, src]);
+    prev = m;
+  }
+  const points = [...towns, ...water.map(([m, name, src]) => ({ kind: 'water', m, name, src })), ...C.encounters(TOTAL), ...wild(TOTAL), ...[...PIECES, ...MOMENTS].map((p) => ({ ...p, pick: 0.2 + 0.6 * (p.m % 1) }))]
+    .map((e) => Object.assign(e, { s: (e.kind === 'town' ? SNAP[e.m] ?? e.m : e.m) * MI })).sort((a, b) => a.s - b.s);
+  const US = new Set(['17', '19', '27', '41', '90', '98', '231', '301', '319', '331', '441']), HW = { 75: 'Interstate 75', 10: 'Interstate 10', 4: 'Interstate 4', 91: 'Florida’s Turnpike' };
+  const roadName = (n, cls) => (cls === 'rail' ? 'Railroad' : /^\d+[A-Z]?$/.test(n) ? (cls === 'hwy' ? HW[n] || 'State Road ' + n : (US.has(n) ? 'US ' : 'Highway ') + n) : /road|rd|street|st|ave|dr|trail|lane|grade|dike|hwy|blvd|way$/i.test(n) ? n : n + ' Road');
+  const roadOnly = ROADS.filter(([m, , c]) => !(c === 'hwy' && Math.abs(m - 386.14) < 0.1)).map(([m, nm, cls]) => ({ name: roadName(nm, cls), kind: 'road', cls, m, s: m * MI }));   // crossings with nothing to do there, but the road is still drawn
+  G.world.keepClear(points.filter((e) => STANDOFF[e.kind]).map((e) => e.s));
+
+  const S = () => G.S;
+  const mile = () => S().s / MI;
+  const dir = () => J.dirOf(S());
+  const prog = () => J.progress(S(), mile(), TOTAL);
+  const day = () => J.trailDay(S(), mile(), TOTAL);
+  let fest = null;
+  const dateRaw = () => J.dateFor(S().start, day()), date = () => (S().visit?.key ? today() : fest ? fest.date() : dateRaw()), today = () => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
+  const temp = (rain = 0) => J.temperature(date(), D.latAt(S().s), D.eleAt(S().s), S().hour, rain);
+  const season = () => J.season(date(), D.latAt(S().s), D.eleAt(S().s));
+  const sun = () => J.sun(date(), D.latAt(S().s), D.lonAt(S().s));
+  const key = (e) => `${e.kind}:${e.id || e.m}:${S().leg}`;
+  const you = () => S().name || 'friend';
+  const calm = () => S().mode === 'peaceful';
+
+  /* ---------- journal ---------- */
+  let photos = {};
+  try { photos = JSON.parse(localStorage.getItem('ft-hike-photos' + KEYX) || (PREVIEW && localStorage.getItem('ft-hike-photos')) || 'null') || {}; } catch {}
+  function note(text, photo) {
+    const e = { day: day(), date: J.fmtDate(date()), mile: +mile().toFixed(1), text };
+    if (photo) {
+      e.photo = 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4);
+      photos[e.photo] = photo;
+      const ids = Object.keys(photos);
+      while (ids.length > 30) delete photos[ids.shift()];
+      try { localStorage.setItem('ft-hike-photos' + KEYX, JSON.stringify(photos)); } catch {}
+    }
+    S().journal.push(e);
+    if (S().journal.length > 300) S().journal.splice(0, S().journal.findIndex((x) => !x.photo) + 1 || 1);
+  }
+  function snapshot(text) {
+    const img = G.capture();
+    note(text || `${D.stateAt(mile())}, mile ${mile().toFixed(1)}`, img);
+    G.toast('📷 Photo added to your journal', `mile ${mile().toFixed(1)}`, 3);
+    G.save();
+  }
+
+  /* ---------- panels ---------- */
+  let acts = {}, resume = false;
+  function ask(title, html, choices) {                        // a stop on the trail
+    resume = true; G.setWalking(false); G.setMode('event'); $('bottom').style.visibility = 'hidden';
+    if (['menu', 'guide', 'statsBox', 'sheet'].some((id) => !$(id).classList.contains('hidden'))) G.toast(title, 'you have stopped; close this to see', 6);
+    acts = {};
+    $('event').innerHTML = `<h2>${title}</h2>${html}<div class="choices">${choices.map(([label, fn], i) => (acts[i] = fn, `<button data-a="${i}">${label}</button>`)).join('')}</div>`;
+    $('event').classList.remove('hidden');
+  }
+  function done(msg) {
+    $('event').classList.add('hidden'); $('bottom').style.visibility = '';
+    G.setMode('hike'); if (resume) G.setWalking(true);
+    if (msg) G.toast(msg[0], msg[1] || '', 6);
+    G.save();
+  }
+  $('event').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-a]'); if (b) acts[b.dataset.a](); });
+
+  let sacts = {};
+  function sheet(html) { sacts = {}; $('sheet').innerHTML = html; $('sheet').classList.remove('hidden'); $('sheet').scrollTop = 0; }
+  const closeSheet = () => $('sheet').classList.add('hidden');
+  $('sheet').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-s]'); if (b && sacts[b.dataset.s]) sacts[b.dataset.s](); });
+
+  /* ---------- new hike ---------- */
+  let lockMode = null;
+  function setup(begin, form = {}) {
+    if ('lockMode' in form) lockMode = form.lockMode; if (lockMode) form = { ...form, mode: lockMode };
+    const st = S(), name = form.name || st.name || C.NAMES[Math.floor(Math.random() * C.NAMES.length)];
+    Gear.ensure(st);
+    const f = { route: 'nobo', mpd: 16, days: 4, mode: st.mode || 'challenge', kind: st.type || 'hiker', cash: st.cash0 || 1500, ...form };
+    sheet(`<h2>${lockMode === 'peaceful' ? 'Plan your peaceful walk' : lockMode === 'challenge' ? 'Plan your real hike' : 'Plan your thru-hike'}</h2>
+      <label class="opt"><span>Trail name</span><span><input id="su_name" maxlength="18" value="${esc(name)}"> <button data-s="dice" title="Another name">🎲</button></span></label>
+${BACKEND ? `
+      <p style="font-size:11.5px;opacity:.65;margin:-2px 0 6px">Your trail name and stats show on the public leaderboard (you can hide yourself from the menu).</p>` : ''}
+      <label class="opt"><span>Quick start hiker</span><select id="su_pre"><option value="">Choose a ready-made hiker (or build your own below)</option>${HIKER_PRESETS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+      <p id="su_preNote" class="note hidden"></p>
+      <label class="opt"><span>Direction</span><select id="su_route">${Object.entries(J.ROUTES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label class="opt"><span>Start date</span><input id="su_date" type="date" value="${J.DEFAULT_START.nobo}"></label>
+      <label class="opt"><span>Hiker type</span><select id="su_kind"><option value="hiker">Thru-hiker: the whole trail at your own pace</option><option value="fkt">FKT runner: Fastest Known Time, the whole trail as fast as you can</option></select></label>
+      <label class="opt"><span>Trail companion</span><select id="su_dog"><option value="none">None</option>${Object.entries(DOGS).map(([k, d]) => `<option value="${k}">${d.name}, ${/^[aeiou]/i.test(d.desc) ? 'an' : 'a'} ${d.desc.toLowerCase()}</option>`).join('')}</select></label>
+      <label class="opt${lockMode ? ' hidden' : ''}"><span>Style of hike</span><select id="su_mode"><option value="peaceful">Peaceful: no eating, drinking, blisters or bears. Just walk.</option><option value="challenge">Challenge: food, water, feet, weather and wildlife all matter</option></select></label>
+      <label class="opt" id="su_cashrow"><span>Spending money</span><select id="su_cash">${[500, 1000, 1500, 2500, 4000].map((n) => `<option value="${n}">$${n.toLocaleString()}</option>`).join('')}</select></label>
+      <label class="opt" id="su_mpdrow"><span>Calendar pace</span><select id="su_mpd">${[6, 8, 10, 12, 14, 16, 18, 20].map((n) => `<option value="${n}"${n === 16 ? ' selected' : ''}>${n} miles a day</option>`).join('')}</select></label>
+      <p id="su_fkt" class="note hidden">The record for the whole trail, with a crew, is 19 days 12 hours 13 minutes (Deanna Doane, 2025); the fastest self-supported hike listed is 31 days 4 hours 38 minutes (Miranda Pridgen, 2023). You carry a small vest pack, meet your crew at road crossings, and sleep in short naps. The clock runs on your moving time plus every stop.</p>
+      <button data-s="look" style="width:100%;margin-bottom:6px">👤 Your hiker: looks, clothes and tattoos</button>
+      <button data-s="gear" style="width:100%">🎒 Choose your gear · ${Gear.totals(st).lb.toFixed(1)} lb · $${Math.round(Gear.totals(st).cost).toLocaleString()}</button>
+      <p id="su_warn" class="warn"></p>
+      <p>The season, daylight and weather follow your start date and calendar pace. Carry as much or as little as you like.</p>
+      <div class="choices"><button data-s="go" class="primary">Start at the trailhead</button></div>`);
+    const val = () => ({ route: $('su_route').value, start: $('su_date').value || J.DEFAULT_START[$('su_route').value], mpd: $('su_kind').value === 'fkt' ? 56 : +$('su_mpd').value, mode: lockMode || $('su_mode').value, dog: $('su_dog').value, kind: $('su_kind').value, cash: +$('su_cash').value, preset: $('su_pre').value });
+    const kindUi = () => { const k = $('su_kind').value === 'fkt'; $('su_fkt').classList.toggle('hidden', !k); $('su_mpdrow').classList.toggle('hidden', k); $('su_cashrow').classList.toggle('hidden', $('su_mode').value === 'peaceful' || k); };
+    const check = () => { const v = val(); $('su_warn').textContent = J.warnings(v.route, v.start, v.mpd, TOTAL).join(' '); };
+    $('su_route').onchange = () => { $('su_date').value = J.DEFAULT_START[$('su_route').value]; check(); };
+    $('su_date').onchange = $('su_mpd').onchange = check;
+    $('su_kind').onchange = $('su_mode').onchange = () => { kindUi(); check(); };
+    $('su_dog').value = f.dog || 'none'; $('su_pre').value = f.preset || ''; { const pp = presetById(f.preset); if (pp) { $('su_preNote').textContent = pp.blurb; $('su_preNote').classList.remove('hidden'); } }
+    $('su_pre').onchange = () => {
+      const pp = presetById($('su_pre').value); if (!pp) return;
+      track('preset', { id: pp.id });
+      st.look = JSON.parse(JSON.stringify(pp.look)); st.look.pack ||= {}; st.look.tattoos ||= [];
+      if (pp.gear) { Gear.preset(st, pp.gear); st.water = st.waterCap; }
+      G.ensurePlayer?.(); G.save?.();
+      setup(begin, { ...val(), name: $('su_name').value, days: f.days, preset: pp.id, dog: pp.dog || 'none', kind: pp.kind || 'hiker', mode: lockMode || pp.mode || $('su_mode').value });
+    };
+    $('su_route').value = f.route; $('su_mpd').value = f.mpd >= 20 && f.kind === 'fkt' ? 16 : f.mpd; $('su_mode').value = f.mode; $('su_kind').value = f.kind; $('su_cash').value = f.cash; kindUi(); if (f.start) $('su_date').value = f.start;
+    check();
+    sacts.gear = () => {
+      const keep = { ...val(), name: $('su_name').value, days: f.days };
+      if (!st.hiked) st.water = st.waterCap;
+      gearSheet(st, (html) => (sheet(html), sacts), { days: keep.days, onDays: (d) => { keep.days = d; }, onClose: () => setup(begin, keep) });
+    };
+    sacts.look = () => { const keep = { ...val(), name: $('su_name').value, days: f.days }; closeSheet(); G.creator(() => setup(begin, keep)); };
+    sacts.dice = () => { $('su_name').value = C.NAMES[Math.floor(Math.random() * C.NAMES.length)]; };
+    sacts.go = () => {
+      const v = val(), t = S();
+      const { kind, cash, dog, preset, ...rest } = v;
+      Object.assign(t, rest, { preset: preset || '', name: $('su_name').value.trim() || 'Wanderer', type: kind, cash: v.mode === 'peaceful' ? 0 : kind === 'fkt' ? 0 : cash, cash0: cash, fktStop: 0, leg: 1, back: false, retraced: 0, s: J.startMile(v.route, TOTAL) * MI });
+      if (kind === 'fkt') { Gear.preset(t, 'fkt'); t.look = fktLook(t.look); t.fkt = { t0: 0 }; t.hikerSec = 0; t.fktStop = 0; t.food = 4; }
+      t.water = t.waterCap; if (kind !== 'fkt') t.food = f.days * 2;
+      t.dog = dog && dog !== 'none' ? { kind: dog } : null; t.dogOut = false;
+      closeSheet();
+      note(`${t.name}${kind === 'fkt' ? ', a fastest-known-time runner,' : ''} set out ${v.route === 'sobo' ? 'from Fort Pickens, heading for the swamp' : 'north from Oasis, into Big Cypress'}.`);
+      begin();
+    };
+  }
+
+  /* ---------- water and town ---------- */
+  const nextOf = (list, m) => (dir() > 0 ? list.find((x) => x[0] > m + 0.05) : [...list].reverse().find((x) => x[0] < m - 0.05));
+  const townList = L.towns;
+  function ahead2() {
+    const m = mile(), w = nextOf(water, m), t = nextOf(townList, m);
+    return { water: w && { name: w[1], mi: Math.abs(w[0] - m) }, town: t && { name: t[1], mi: Math.abs(t[0] - m), level: t[2] } };
+  }
+  // water: you stop by yourself when there is room in the bottles; the 💧 button opens the same menu at any water, any time
+  const TREAT = { squeeze: ['Filter', 'You squeeze it through the filter. Brown goes in, clear comes out.'], drops: ['Treat', 'A few drops, a short wait, and it is good to drink.'], uv: ['Treat', 'A minute under the UV pen and it is good to drink.'], pump: ['Pump and filter', 'Pump, pump, pump. Clear as glass.'] };
+  function atWater(e, asked, walking = true) {
+    const st = S(), cap = U.cap(st), room = cap - st.water, peace = calm();
+    if (!asked && st.water > cap * (st.type === 'fkt' ? 0.55 : 0.85)) return;
+    const n = ahead2().water, on = Gear.has(st, 'filter'), [verb, how] = (on && TREAT[st.gear.filter.v]) || ['', 'Cool and tea-coloured.'], risky = !peace && Gear.lacks(st, 'filter'), spot = `${e.m}:${st.day}`, full = peace || room < 0.1;
+    const sip = (litres, msg) => { G.passTime(0.05); st.parch = 0; done(U.fill(st, litres, !peace) ? ['Stomach bug', 'that water wanted treating; the next miles will be slow'] : msg); };
+    const label = (t) => (verb ? `${verb} and ${t}` : t[0].toUpperCase() + t.slice(1));
+    ask('💧 ' + esc(e.name), `<p>${peace ? 'Good water, right beside the trail.' : `You are carrying <b>${st.water.toFixed(1)} of ${cap} L</b>${full ? ': your bottles are full' : ''}.${n ? ` Next water in ${n.mi.toFixed(1)} mi.` : ''}`}</p>${risky && !full ? '<p class="bad">You have nothing to treat it with, so it could upset your stomach.</p>' : ''}${e.src === 'unmapped' ? '<p><small>The public water data has a gap here, so this source is made up for the game.</small></p>' : ''}`, [
+      ...(full ? [] : [[`💧 ${label('fill up')} (+${(room * 2.2).toFixed(1)} lb)`, () => sip(99, ['Bottles full', how])]]),
+      ...(!full && room > 1.05 ? [[`${label('take one liter')}`, () => sip(1, ['One liter', how])]] : []),
+      ...(peace || st.drank !== spot ? [['🥤 Drink some here', () => { st.drank = spot; G.passTime(0.05); st.parch = 0; if (!peace) { st.energy = Math.min(100, st.energy + 4); st.gutP = (st.gutP || 0) + 14; } if (risky && !(st.sick > 0) && Math.random() < 0.05) { st.sick = 25; return done(['Stomach bug', 'that water wanted treating; the next miles will be slow']); } done(['Ahh.', peace ? 'water never tasted so good' : 'a good long drink, and nothing extra to carry']); }]] : []),
+      ['💦 Splash your face', () => { st.smell = Math.max(0, (st.smell || 0) - 4); done(['Refreshed', 'cool, and it smells of cypress']); }],
+      ['Walk on', () => done()]
+    ]);
+    if (asked) resume = walking;
+  }
+  // the water you are standing at, if any: a crossing or spring within a few steps, or a creek you walked up to off the trail
+  const waterHere = (reach = 13) => { let b = null; for (const e of points) if (e.kind === 'water') { const g = Math.abs(e.s - S().s); if (g < reach && (!b || g < b.g)) b = { e, g }; } return b?.e || null; };
+  function atTown(e, direct) {
+    const st = S(), T = TOWNS[e.m];
+    if (!T) return atTownBasic(e);
+    if (st.type === 'fkt') return crewStop(e, T);
+    const name = T.name || e.name, calmMode = calm();
+    const usd = (n) => (calmMode ? 'free' : n > 0 ? '$' + Math.round(n) : 'donation');
+    const pay = (n) => { if (calmMode || n <= 0) return true; if ((st.cash ?? 0) < n) return false; st.cash -= n; return true; };
+    const fmtMin = (m) => (m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} hours`);
+    const shuttleFee = Math.round(PRICE.shuttleBase + T.to * PRICE.shuttlePerMi);
+    const foodPrice = [18, 15, 12][e.level], cap = Math.min(FOOD_CAP[e.level], U.foodCap(S()));
+    let how = 'trail', ride0 = 0, scn = null, lk = 'hub';
+    const rush = NO_RUSH_TOWNS.includes(e.m);
+    const look = (k, label) => scn?.focus?.(k, label);
+    if (!direct) note(`Reached the road at ${T.cross}.`);
+
+    /* getting to town */
+    function crossing(msg) {
+      const fits = T.how === 'trail';
+      ask('🛣️ ' + esc(T.cross), `<p><b>${esc(name)}</b> is ${fits ? 'right on the trail' : `${T.to} mile${T.to === 1 ? '' : 's'} from here`} · ${LEVEL[e.level]}.</p>${msg ? `<p class="good">${msg}</p>` : ''}
+        <p><small>${esc(T.groc.join(', '))}${T.outfit ? ' · outfitter: ' + esc(T.outfit[0]) : ''}${T.hostels.length ? ' · lodging: ' + esc(T.hostels.map((h) => h[0]).join(', ')) : ''}${''}</small></p>`, [
+        ...(fits ? [[`🚶 Walk into ${esc(name)}`, () => enter('trail')]] : [
+          [`🚶 Road walk (${T.to} mi, about ${fmtMin(T.to / 3 * 60)} each way)`, () => enter('walk')],
+          [`👍 Stick out a thumb (${T.to} mi)`, thumb],
+          ...(T.shuttle ? [[`📞 Call a hostel shuttle (${usd(shuttleFee)} round trip)`, () => { if (!pay(shuttleFee)) return crossing('Not enough cash for the shuttle.'); enter('shuttle'); }]] : [])
+        ]),
+        ...fest.rows(e),
+        ...yellowRow(),
+        ['🥾 Stay on the trail', () => done()]
+      ]);
+    }
+    /* yellow blazing: a ride up the trail. The miles you ride are not miles you hiked. */
+    const ahead = () => points.filter((p) => p.kind === 'town' && p !== e && (p.s - st.s) * dir() > 3 * MI && (p.s - st.s) * dir() < 240 * MI).sort((a, b) => (a.s - b.s) * dir()).slice(0, 4);
+    const aquaTo = () => { const nobo = dir() > 0, here = e.m; if (nobo && here === AQUA[0]) return points.find((p) => p.kind === 'town' && p.m === AQUA[1]); if (!nobo && here === AQUA[1]) return points.find((p) => p.kind === 'town' && p.m === AQUA[0]); return null; };
+    const yellowRow = () => st.type === 'fkt' ? [] : [['🚗 Yellow blaze: ride up the trail', () => yellow()]];
+    function yellow(msg) {
+      const list = ahead(), aq = aquaTo(), rideCost = (mi) => Math.round(15 + mi * 0.45);
+      ask('🚗 Yellow blazing', `<p>Skip ahead by car: a hitch, a shuttle or a friend with a pickup. Lots of hikers do it now and then. The miles you ride <b>do not count</b> as miles hiked, your trail stats will show them as yellow-blazed, and the purists will have opinions.</p>${(st.yellow || 0) > 0.5 ? `<p><small>Yellow-blazed so far: ${st.yellow.toFixed(1)} mi${st.aqua ? ` (${st.aqua.toFixed(0)} by canoe)` : ''}.</small></p>` : ''}${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ...list.map((p) => { const mi = Math.abs(p.s - st.s) / MI, c = rideCost(mi); return [`${esc(TOWNS[p.m]?.name || p.name)} · ${mi.toFixed(0)} mi · ${usd(c)}`, () => ride(p, mi, c, 'car')]; }),
+        ...(aq ? [[`🛶 Aqua blaze: canoe the Suwannee to ${esc(TOWNS[aq.m]?.name || aq.name)} (3 days, ${usd(95)})`, () => ride(aq, Math.abs(aq.s - st.s) / MI, 95, 'aqua')]] : []),
+        ['⬅️ Never mind', () => (scn ? hub() : crossing())]
+      ]);
+    }
+    function ride(p, mi, cost, kind) {
+      if (!pay(cost)) return yellow('Not enough cash for that ride.');
+      const name2 = TOWNS[p.m]?.name || p.name;
+      G.passTime(kind === 'aqua' ? 0 : 0.4 + mi / 38);
+      if (kind === 'aqua') { st.day += 3; st.zeros = (st.zeros || 0) + 3; st.hour = 15; st.energy = 100; U.rest(st, 40); }
+      st.past[key(p)] = 1;
+      const got = G.yellowTo(p, kind);
+      done([kind === 'aqua' ? '🛶 Aqua blazed' : '🚗 Yellow blazed', `${got.toFixed(0)} miles ${kind === 'aqua' ? 'down the river' : 'by road'} to ${name2}. They do not count as hiked.`]);
+    }
+    function thumb() {
+      const hr = st.hour, dark = hr < 6 || hr > 20.5;
+      const p = clamp(0.58 - T.to * 0.011 - (dark ? 0.3 : 0) - G.rain() * 0.15 - (calmMode ? 0 : (st.smell || 0) * 0.0015), 0.1, 0.8), wait = 6 + Math.random() * 22;
+      G.passTime(wait / 60);
+      if (Math.random() < p) { ride0 = wait; enter('hitch'); }
+      else crossing(`${Math.round(wait)} minutes of passing cars${dark ? ' in the dark' : ''}. Nobody stops.`);
+    }
+    function enter(h) {
+      how = h;
+      if (h === 'walk') { G.passTime(T.to / 3); if (!calmMode) { U.walk(st, T.to, 0, temp(), 0); st.hiked += T.to * MI * 0.0; st.energy = Math.max(0, st.energy - T.to * 3); } note(`Road-walked ${T.to} miles into ${name}.`); }
+      else if (h === 'hitch') { G.passTime(0.1 + T.to / 40); note(`Hitched into ${name}${ride0 ? ` after ${Math.round(ride0)} minutes of waiting` : ''}.`); }
+      else if (h === 'shuttle') { G.passTime(0.1 + T.to / 35); note(`A hostel shuttle took me into ${name}.`); }
+      else G.passTime(0.1);
+      scn = roads.depotOf(e);
+      const arrive = () => { G.townScene?.(scn); if (rush) G.noRush?.(scn); hub(h === 'hitch' ? 'A kind driver gave you a lift.' : h === 'shuttle' ? 'The shuttle driver says to call when you are ready.' : ''); };
+      if (h === 'walk' && scn?.path?.length > 1) {                // you really walk the road to the door
+        $('event').classList.add('hidden'); G.toast('Road walk', `on ${esc(T.cross)} toward ${esc(name)}`, 5);
+        G.townWalk(scn.path, arrive);
+      } else arrive();
+    }
+
+    /* in town */
+    const cashLine = () => (calmMode ? '' : ` · 💵 $${Math.round(st.cash ?? 0)}`);
+    const stats = () => `<p>🥪 ${st.food.toFixed(1)} lb of ${cap} · 🎒 ${U.weight(st).toFixed(0)} lb · 🦶 ${Math.round(100 - st.blisters)}% · ⚡ ${Math.round(st.energy)}%${cashLine()}</p>`;
+    function hub(msg) {
+      look(lk); lk = 'hub'; G.noRushTalk?.(false);
+      ask('🏘️ ' + esc(name), `<p>${esc(T.cross)} · ${LEVEL[e.level]}.</p>${stats()}${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ['🛒 Grocery store', () => grocery()],
+        [`🍔 Eat at a restaurant (${usd(PRICE.meal)})`, () => { if (!pay(PRICE.meal)) return hub('Not enough cash for a meal.'); lk = 'meal'; st.energy = 100; st.meals++; st.bonusKcal = (st.bonusKcal || 0) + 1400; G.passTime(1); G.eat('burger'); hub(T.treat === 'half-gallon' ? 'A burger, fries and a slice of pie.' : 'A burger, fries and most of a pie.'); }],
+        [`🌭 Chili cheese dogs (${usd(9)})`, () => { if (!pay(9)) return hub('Not enough cash.'); lk = 'meal'; st.energy = Math.min(100, st.energy + 25); st.bonusKcal = (st.bonusKcal || 0) + 900; G.passTime(0.4); G.eat('chili'); hub((st.eatN?.chili || 0) > 1 ? 'More chili dogs. Your stomach makes a sound you have never heard before.' : 'Two chili cheese dogs with onions. Glorious. Possibly a mistake.'); }],
+        [`🍽️ All-you-can-eat buffet (${usd(18)})`, () => { if (!pay(18)) return hub('Not enough cash.'); lk = 'meal'; st.energy = 100; st.meals++; st.bonusKcal = (st.bonusKcal || 0) + 3000; G.passTime(1.3); G.eat('buffet'); note(`Hit the all-you-can-eat buffet in ${name}. The staff looked worried.`); hub('Four plates of fried chicken, mac and cheese, greens, cornbread and a pudding you could not identify. The staff look worried.'); }],
+        ['🛏️ Find a bed or a campsite', () => lodging()],
+        ...moments.town(e, T, { hub, pay, usd, name, cap }),
+        ...(T.outfit ? [[`🏬 ${esc(T.outfit[0])}`, () => outfitter()]] : []),
+        ['🍺 Grab a drink', () => bar()],
+        ...(rush ? [['☕ No Rush is on the porch', () => noRush()]] : []),
+        ['👕 Change clothes', () => G.creator(() => hub(), 'Clothes')],
+        ...yellowRow(),
+        ['🥾 Back to the trail', () => leaveTown()]
+      ]);
+    }
+    function grocery(msg) {
+      look('grocery', T.groc[0]);
+      const room = cap - st.food, days = [2, 4, 6].filter((d) => d * 2 <= room + 0.01);
+      ask('🛒 ' + esc(T.groc[0]), `<p>${esc(T.groc.join(' · '))}</p>${e.level < 2 ? '<p><small>The shelves here are thin.</small></p>' : ''}${stats()}${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ...days.map((d) => [`Buy ${d} days of food (${d * 2} lb, ${usd(d * foodPrice)})`, () => { if (!pay(d * foodPrice)) return grocery('Not enough cash for that much.'); st.food = Math.min(cap, st.food + d * 2); grocery(`${d} days of food in the bag.`); }]),
+        ...(room < 1.9 ? [['Your food bag is full', () => grocery()]] : []),
+        [`🩹 Moleskin and tape (${usd(PRICE.moleskin)})`, () => { if (!pay(PRICE.moleskin)) return grocery('Not enough cash.'); st.kits = Math.min(6, st.kits + 3); grocery('Three patches in the hip belt.'); }],
+        ...(T.treat === 'half-gallon' ? [[`🍦 Half-gallon ice cream challenge (${usd(PRICE.ice * 3)})`, () => { if (!pay(PRICE.ice * 3)) return grocery('Not enough cash.'); st.bonusKcal = (st.bonusKcal || 0) + 4000; st.energy = Math.min(100, st.energy + 35); G.passTime(0.5); G.eat('icecream', 2); note('Finished the half-gallon ice cream challenge at Pine Grove Furnace.'); grocery('A half-gallon of ice cream, a wooden spoon and a long sit on the porch. Done.'); }]] : []),
+        ...(T.depot ? [[`🍩 Big bag of powdered donuts (${usd(PRICE.ice)})`, () => { if (!pay(PRICE.ice)) return grocery('Not enough cash.'); st.bonusKcal = (st.bonusKcal || 0) + 1500; st.energy = Math.min(100, st.energy + 12); G.passTime(0.2); G.eat('donuts'); grocery('A big bag of powdered donuts, eaten on the Depot porch. Sugar on your beard, a grin on your face.'); }]] : []),
+        ['📦 Hiker box (free)', () => hikerBox(() => grocery())],
+        ['⬅️ Back', () => hub()]
+      ]);
+    }
+    // the hiker box: free leftovers and strange gear that hikers leave behind. Restocked every few days, different in every town.
+    const BOX = [
+      ['🍫 A couple of candy bars', 0.2, (z) => { z.bonusKcal = (z.bonusKcal || 0) + 600; G.eat('candy', 2); return 'Two slightly melted candy bars. Perfect.'; }],
+      ['🍜 Ramen packets', 0.4, () => 'Four ramen packets, one flavour missing.'],
+      ['🥜 Half a jar of peanut butter', 0.8, () => 'Someone left half a jar of peanut butter. Pure gold.'],
+      ['🥓 Jerky, unopened', 0.5, () => 'A big bag of jerky, sealed.'],
+      ['🥣 Instant oatmeal', 0.4, () => 'A handful of oatmeal packets, maple and brown sugar.'],
+      ['🍬 Gummy worms', 0.2, (z) => { z.energy = Math.min(100, z.energy + 5); return 'Gummy worms. A tiny, happy sugar rush.'; }],
+      ['🧦 A pair of wool socks', 0, (z) => { U.rest(z, 12); return 'Clean wool socks, hardly worn. Your feet are grateful.'; }],
+      ['🩹 Moleskin and blister pads', 0, (z) => { z.kits = Math.min(6, z.kits + 1); return 'A strip of moleskin and a few blister pads.'; }],
+      ['🍵 Tea bags and hot chocolate', 0.1, (z) => { z.energy = Math.min(100, z.energy + 4); return 'Tea bags and hot chocolate. Cozy.'; }],
+      ['🔥 A part-full fuel canister', 0.1, () => 'A part-full fuel canister. Enough for a few dinners.'],
+      ['🧴 Sunscreen and bug spray', 0, () => 'Sunscreen and half a can of bug spray.'],
+      ['🧢 A trail-town ball cap', 0, () => 'A faded ball cap from some other town. It fits.'],
+      ['📖 A battered paperback', 0, () => 'A paperback with a coffee ring on the cover. For the next rainy night.'],
+      ['🩴 One flip-flop', 0, () => 'Exactly one flip-flop. Nobody knows where the other went.'],
+      ['🦶 Foot powder', 0, (z) => { z.blisters = Math.max(0, z.blisters - 6); return 'Foot powder. The hot spots cool right off.'; }],
+      ['🍝 Instant mashed potatoes', 0.5, () => 'Two pouches of instant mashed potatoes.']
+    ];
+    function hikerBox(back, msg) {
+      look('hub');
+      const b = (st.boxes = st.boxes || {}), id = `${e.m}`, wk = Math.floor((st.day || 1) / 3);
+      if (!b[id] || b[id].wk !== wk) {                      // restock with a random handful
+        let h = (e.m * 2654435761 + wk * 40503 + 7) >>> 0; const rnd = () => ((h = (h * 1664525 + 1013904223) >>> 0) / 4294967296);
+        const idx = BOX.map((_, i) => i).sort(() => rnd() - 0.5).slice(0, 4 + Math.floor(rnd() * 3));
+        b[id] = { wk, items: idx };
+      }
+      const left = b[id].items;
+      ask('📦 Hiker box', `<p>A plastic bin by the door: free stuff left by other hikers. Take what you need, leave what you don't.</p>${stats()}${msg ? `<p class="good">${msg}</p>` : ''}${left.length ? '' : '<p><small>Picked clean. Check back in a few days.</small></p>'}`, [
+        ...left.map((i) => [`Take: ${BOX[i][0]}`, () => {
+          const [, lb, fx] = BOX[i];
+          if (lb && st.food + lb > cap + 0.01) return hikerBox(back, 'Your food bag is too full to take that.');
+          st.food = Math.min(cap, st.food + lb); b[id].items = left.filter((x) => x !== i); G.save?.();
+          hikerBox(back, fx(st));
+        }]),
+        ['⬅️ Back', () => back()]
+      ]);
+    }
+    function lodging(msg) {
+      look('lodging', T.hostels[0]?.[0]);
+      ask('🛏️ Where to sleep', `<p>${T.hostels.length ? 'Real places hikers stay here. Check before a real hike: hostels change hands often.' : 'Nothing to rent here. You can camp behind the store.'}</p>${stats()}${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ...T.hostels.map(([n, price]) => [`${esc(n)} · ${usd(price)}`, () => stay(n, price)]),
+        ...(T.hostels.length ? [] : [['⛺ Camp by the road (free, a light rest)', () => { st.nights++; st.energy = Math.min(100, st.energy + 55); G.passTime(8); st.day++; st.hour = 7.2; note(`Camped by the road near ${name}.`); hub('A quiet night. Not much rest, but it was free.'); }]]),
+        ['📦 Hiker box (free)', () => hikerBox(() => lodging())],
+        ['⬅️ Back', () => hub()]
+      ]);
+    }
+    function stay(hostel, price) {
+      if (!pay(price)) return lodging('Not enough cash for a bed there.');
+      st.nights++; st.energy = 100; st.sick = 0; U.rest(st, 45); st.zeros++; st.hour = 7.5; st.day++; st.wet = 0; st.smell = 0; st.tickOn = 0;
+      note(`Stayed at ${hostel} in ${name}. Shower, laundry, a real bed.`);
+      hub('Showered, laundry done, slept like a log. You feel almost human.');
+    }
+    function outfitter(msg) {
+      look('outfit', T.outfit?.[0]);
+      const [shop, blurb] = T.outfit, s = [];
+      const buy = (label, cost, fn, ok = true) => s.push([`${label} (${usd(cost)})`, () => { if (!ok) return outfitter('You already have that.'); if (!pay(cost)) return outfitter('Not enough cash.'); fn(); }]);
+      buy('🩹 Moleskin and tape', 8, () => { st.kits = Math.min(6, st.kits + 3); outfitter('Three patches in the hip belt.'); });
+      buy('🧦 Fresh wool socks', 22, () => { U.rest(st, 20); outfitter('Dry wool socks. Your feet cheer.'); });
+      buy('👟 New trail runners', 140, () => { st.blisters = 0; st.shoeMi = 0; outfitter('Fresh shoes. The hot spots are gone.'); });
+      buy('🥾 Trekking poles', 90, () => { st.gear.poles = { on: true, v: 'alu' }; outfitter('Poles tied to the pack.'); }, !Gear.has(st, 'poles'));
+      buy('🧥 Rain jacket', 130, () => { st.gear.rain = { on: true, v: 'jacket' }; outfitter('A proper rain jacket.'); }, !Gear.has(st, 'rain'));
+      buy('🔥 Fuel canister and snacks', 12, () => { st.food = Math.min(cap, st.food + 0.6); outfitter('A bit more food in the bag.'); });
+      ask('🏬 ' + esc(shop), `<p>${esc(blurb)}.</p>${stats()}${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ...s,
+        ...(e.m === 31 ? [['🎒 Free pack shakedown', () => { packSheet('The staff pulls out the things you will never use. Change what you carry.'); }]] : []),
+        ['📦 Hiker box (free)', () => hikerBox(() => outfitter())],
+        ['⬅️ Back', () => hub()]
+      ]);
+    }
+    /* the bar (or the hostel porch): drinks, and what they do to you */
+    function bar(msg) {
+      look('meal', 'Tavern');
+      const b = st.buzz || 0;
+      ask('🍺 ' + (T.hostels.length ? 'Drinks in ' : 'The bar in ') + esc(name), `<p>${BAR_LINE[(Math.floor(st.day) + Math.round(e.m)) % BAR_LINE.length]}</p><p>You feel <b>${buzzWord(b)}</b>.${b >= 3.5 ? ' Back on the trail this will be… interesting.' : ''}</p>${stats()}${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ...DRINKS.map(([id, label, n, price, line]) => [`${label} (${usd(price)})`, () => {
+          if (!pay(price)) return bar('Not enough cash for that.');
+          G.passTime(n ? 0.35 : 0.15);
+          if (!n) { st.energy = Math.min(100, st.energy + 3); G.eat(id); return bar(line); }
+          G.eat(id); st.buzz = (st.buzz || 0) + n; st.buzzPeak = Math.max(st.buzzPeak || 0, st.buzz); st.drinks = (st.drinks || 0) + n;
+          if (st.buzz >= 7) return blackout();
+          bar(`${line} You feel ${buzzWord(st.buzz)}.`);
+        }]),
+        ['⬅️ Back', () => hub()]
+      ]);
+    }
+    function blackout() {
+      const wake = ['in the hiker box', 'on the hostel porch, hugging your pack', 'in a hammock that is not yours', 'under the pool table', 'in the back of the shuttle van', 'wearing someone else’s rain jacket'];
+      const where = wake[Math.floor(Math.random() * wake.length)], lost = calmMode ? 0 : Math.min(Math.round(st.cash || 0), 20 + Math.floor(Math.random() * 30));
+      st.cash = Math.max(0, (st.cash || 0) - lost);
+      const peak = st.buzz; st.buzz = 0; st.buzzPeak = 0; st.hang = Math.min(12, peak * 1.5);
+      st.day++; st.hour = 9.5; st.nights++; if (!calmMode) st.energy = 55;
+      note(`Too many drinks in ${name}. Woke up ${where}.`);
+      hub(`The night goes blurry. You wake up ${where}${lost ? `, $${lost} lighter with a bar tab you do not remember` : ''}. Your head is pounding.`);
+    }
+    function noRush(msg) {
+      look('lodging', T.hostels[0]?.[0]); G.noRushTalk?.(true);
+      const first = !(st.noRush > 0), hello = first ? NO_RUSH_HELLO[0] : NO_RUSH_HELLO[1 + ((st.noRush || 0) % (NO_RUSH_HELLO.length - 1))];
+      if (!noRush.seen) { noRush.seen = true; st.noRush = (st.noRush || 0) + 1; if (first) note(`Met No Rush at ${name}. Coffee, and a lot of talk about aliens.`); }
+      ask('☕ No Rush', `${msg ? `<p class="good">${msg}</p>` : `<p>${hello}</p>`}<p><small>No Rush is a real A.T. legend: Jim Duncanson started the trail in 2017 and, years later, is still taking his time. His goal is to never finish.</small></p>`, [
+        ['☕ Share a cup of coffee', () => { G.passTime(0.4); st.energy = Math.min(100, st.energy + 10); st.coffees = (st.coffees || 0) + 1; G.eat('coffee'); if (st.buzz > 0) st.buzz = Math.max(0, st.buzz - 0.5); noRush('He pours you a cup from a dented percolator. “Strong enough to see through time,” he says. It might be.'); }],
+        ['👽 Ask about the aliens', () => { G.passTime(0.25); noRush(`“${NO_RUSH_TALK[Math.floor(Math.random() * NO_RUSH_TALK.length)]}”`); }],
+        ['⛺ Read his tent', () => { const pick = [...TENT_SAYINGS].sort(() => Math.random() - 0.5).slice(0, 4); noRush(`His tent is covered in marker, every inch of it: <b>${pick.map(esc).join('</b> · <b>')}</b>. And a little drawing of a flying saucer.`); }],
+        ...(Gear.canShoot(st) ? [['📷 Photo with No Rush', () => { snapshot(`${you()} and No Rush at ${name}`); noRush('He raises his coffee for the photo. “Make sure you get the tent in.”'); }]] : []),
+        ['👋 See you down the trail', () => { G.noRushTalk?.(false); hub('“No rush,” he calls after you. “The trail will wait.”'); }]
+      ]);
+    }
+    function leaveTown(walked) {
+      G.townScene?.(null); G.noRush?.(null);
+      if (how === 'walk' && !walked && scn?.path?.length > 1) {   // and walk back to the trail
+        $('event').classList.add('hidden'); G.toast('Road walk', `back to the trail`, 5);
+        return G.townWalk([...scn.path].reverse(), () => leaveTown(true));
+      }
+      if (how === 'walk') { G.passTime(T.to / 3); if (!calmMode) { U.walk(st, T.to, 0, temp(), 0); st.energy = Math.max(0, st.energy - T.to * 3); } }
+      else if (how === 'hitch') G.passTime(0.2 + T.to / 40);
+      else if (how === 'shuttle') G.passTime(0.15 + T.to / 35);
+      U.fill(st, 99, false);
+      done(['Back on the orange blazes', how === 'trail' ? '' : `back at ${esc(T.cross)}`]);
+    }
+    if (direct) enter('trail'); else crossing();
+  }
+  // a quick pit stop for a fastest-known-time runner: the crew meets you at the road
+  function crewStop(e, T) {
+    const st = S(), name = T.name || e.name;
+    ask('🚐 Crew at ' + esc(T.cross), `<p>Your crew is waiting by the van with food, water and dry socks. Every minute here counts on the clock.</p><p>🥪 ${st.food.toFixed(1)} lb · 💧 ${st.water.toFixed(1)} L · ⚡ ${Math.round(st.energy)}% · 🦶 ${Math.round(100 - st.blisters)}%</p>`, [
+      ['🍝 Quick refuel (6 minutes)', () => { st.food = FOOD_CAP[2]; U.fill(st, 99, false); st.energy = Math.min(100, st.energy + 18); st.fktStop = (st.fktStop || 0) + 0.1; note(`Crew stop at ${T.cross}: refuelled in six minutes.`); done(['Refuelled', 'six minutes at the van']); }],
+      ['🧦 Refuel and change socks (12 minutes)', () => { st.food = FOOD_CAP[2]; U.fill(st, 99, false); st.energy = Math.min(100, st.energy + 22); U.rest(st, 45); st.fktStop = (st.fktStop || 0) + 0.2; note(`Crew stop at ${T.cross}: new socks and a fast meal.`); done(['Fresh socks', 'twelve minutes']); }],
+      ['🏃 Run through the aid station', () => { U.fill(st, 1, false); done(['Waved at the crew', 'no time lost']); }]
+    ]);
+  }
+
+  function atTownBasic(e) {
+    const st = S(), cap = Math.min(FOOD_CAP[e.level], U.foodCap(S()));
+    const redraw = (msg) => {
+      ask('🏘️ ' + esc(e.name), `<p>Mile ${e.m} · ${LEVEL[e.level]} · off the trail, by shuttle or thumb.</p>
+        <p>Food ${st.food.toFixed(1)} lb · pack ${U.weight(st).toFixed(0)} lb · feet ${Math.round(100 - st.blisters)}% · moleskin ${st.kits}</p>${msg ? `<p class="good">${msg}</p>` : ''}`, [
+        ...[2, 4, 6].filter((d) => st.food < cap && (d === 2 || d * 2 <= cap)).map((d) => [`Buy ${d} days of food (${d * 2} lb)`, () => { st.food = Math.min(cap, st.food + d * 2); redraw(`Resupplied. ${e.level < 2 ? 'The shelves here are thin.' : ''}`); }]),
+        ['🍔 Town meal', () => { st.energy = 100; st.meals++; st.bonusKcal = (st.bonusKcal || 0) + 1400; G.passTime(1); G.eat('burger'); redraw('A burger, fries and most of a pie.'); }],
+        ['🩹 Buy moleskin', () => { st.kits = Math.min(6, st.kits + 3); redraw('Three patches in the hip belt.'); }],
+        ['🛏️ Stay the night (zero the legs)', () => {
+          st.nights++; st.energy = 100; st.sick = 0; U.rest(st, 45); st.zeros++; st.hour = 7.5; st.day++; st.wet = 0;
+          note(`Stayed in ${e.name}. Shower, laundry, a real bed.`); redraw('Clean socks. You feel almost human.');
+        }],
+        ['🥾 Back to the trail', () => { U.fill(st); done(['Back on the orange blazes']); }]
+      ]);
+    };
+    note(`Came into town: ${e.name}.`);
+    redraw();
+  }
+
+  /* ---------- encounters ---------- */
+  function atHiker(e) {
+    const st = S(), h = C.HIKERS[Math.floor(e.pick * C.HIKERS.length)], met = st.met[h.id] || 0;
+    let line = C.hikerLine(h, { you: you(), met, done: prog(), blisters: st.blisters, water: st.water, rain: G.rain(), season: J.seasonName(season()) });
+    if ((st.yellow || 0) > 1 && Math.random() < 0.35) line = PURIST[Math.floor(Math.random() * PURIST.length)].replace(/^“|”$/g, '');
+    st.met[h.id] = met + 1;
+    if (!met) note(`Met ${h.name}, ${h.about}.`);
+    ask(`🥾 ${h.name}`, `<p><i>“${esc(line)}”</i></p>`, [
+      ...(Gear.canShoot(st) ? [['📷 Photo together', () => { snapshot(`${you()} and ${h.name}`); done(); }]] : []),
+      ['Share a snack', () => { st.food = Math.max(0, st.food - 0.2); st.energy = Math.min(100, st.energy + 8); done([`${h.name} grins`, 'good company helps']); }],
+      ...(met && moments.canJoin(h) ? [[`🤝 Hike together for a while`, () => { moments.join(h); const o = objs.get(e); if (o) o.gone = 1; done([`${h.name} falls in beside you`, 'you have a tramily now']); }]] : []),
+      ['See you up the trail', () => { leave(e); done(); }]
+    ]);
+  }
+  function atMagic() {
+    const st = S();
+    ask('✨ Trail magic', '<p>A cooler by the trail, left by a stranger. “For thru-hikers. Take what you need. Happy trails!”</p>', [
+      ['Take a soda and a snack', () => { st.energy = Math.min(100, st.energy + 30); U.fill(st, 0.5); st.food = Math.min(14, st.food + 0.5); note('Trail magic: a cold soda out of a stranger’s cooler.'); done(['Cold soda', 'the best thing you have ever tasted']); }],
+      ['Sign the lid', () => { note(`Signed a trail magic cooler: “Thank you! ${you()}”`); done(['Signed', `“Thank you! ${you()}”`]); }],
+      ['Leave it for the next hiker', () => done()]
+    ]);
+  }
+  function atFork(e) {
+    const st = S(), leftRight = e.pick < 0.5, se = season();
+    const poor = G.night() > 0.5 || G.fog() > 0.5 || G.rain() > 0.4 || st.energy < 35 || se.snow > 0.5;
+    const white = poor ? 'a pale patch that could be paint or lichen' : 'an orange paint rectangle', blue = poor ? 'a dim mark, hard to tell the colour' : 'a blue paint rectangle';
+    const wrong = () => {
+      const extra = 0.3 + e.pick * 0.9;
+      U.walk(st, extra, 0, temp(), st.wet); st.hiked += extra * MI; st.hikerSec += extra / 2 * 3600; st.energy = Math.max(0, st.energy - extra * 5); G.passTime(extra / 2);
+      note(`Took a wrong turn and walked ${extra.toFixed(1)} extra miles.`);
+      done(['Wrong turn', `the blazes stopped. ${extra.toFixed(1)} extra miles back to the junction`]);
+    };
+    ask('🔀 A junction', `<p>${poor ? 'It is hard to see. ' : ''}On the left tree: ${leftRight ? white : blue}. On the right tree: ${leftRight ? blue : white}.</p><p><small>The Florida Trail is marked in orange. Blue blazes lead to side trails, camps and water.</small></p>`, [
+      ['⬅️ Go left', () => (leftRight ? done(['Still on the orange blazes']) : wrong())],
+      ['➡️ Go right', () => (leftRight ? wrong() : done(['Still on the orange blazes']))],
+      ...(Gear.canMap(st) ? [['🗺️ Check the map (10 minutes)', () => { G.passTime(1 / 6); done(['Map out, bearings checked', 'you take the right branch']); }]] : [])
+    ]);
+  }
+  function leave(e) { const o = objs.get(e); if (o) o.leaving = 0.001; }
+  function atBear(e) {
+    const st = S();
+    const go = (msg, entry) => { leave(e); note(entry || 'A black bear on the trail.'); done(msg); };
+    ask('🐻 Black bear', '<p>About forty feet ahead, nosing through the leaves. It has noticed you.</p>', [
+      ['👏 Stand tall and make noise', () => go(['The bear ambles off', 'exactly right'], 'Met a black bear. Made myself big and loud, and it left.')],
+      ['↩️ Back away slowly and wait', () => { G.passTime(0.25); go(['You give it room', 'a quarter hour later the trail is clear']); }],
+      ...(Gear.canShoot(st) ? [['📷 Step closer for a photo', () => {
+        snapshot('A black bear, too close');
+        if (e.pick < 0.45) { const lost = Math.min(st.food, 2); st.food -= lost; st.energy = Math.max(0, st.energy - 20); go(['Bluff charge!', `you drop your food bag: ${lost.toFixed(1)} lb gone`], 'Got too close to a bear. It charged and kept my dinner.'); }
+        else go(['You got the shot', 'and got lucky'], 'Photographed a black bear. Closer than I should have.');
+      }]] : []),
+      ['🏃 Run', () => { st.energy = Math.max(0, st.energy - 30); st.blisters = Math.min(100, st.blisters + 10); go(['Never run from a bear', 'it chased a few steps. Your legs and feet paid'], 'Ran from a bear. Do not do that again.'); }]
+    ]);
+  }
+  function atGator(e) {
+    const st = S(), hard = !calm();
+    const go = (msg, entry) => { leave(e); note(entry || 'An alligator across the trail. It had the right of way.'); done(msg); };
+    ask('🐊 Alligator', `<p>${2.3 + e.pick * 1.3 > 3 ? 'Ten feet' : 'Eight feet'} of alligator is lying right across the tread, soaking up the sun. It has seen you. It is not impressed.</p><p><small>Rule one: never feed them. Rule two: give them room, about sixty feet if you can.</small></p>`, [
+      ['⏳ Stop well back and wait', () => { G.passTime(0.35); go(['It yawns, turns and slides into the water', 'twenty minutes well spent']); }],
+      ['↪️ Loop wide around it', () => { st.hiked += 0.1 * MI; if (hard) st.energy = Math.max(0, st.energy - 4); G.passTime(0.15); go(['Given plenty of room', 'one gold eye follows you all the way round']); }],
+      ['👏 Clap and thump your poles on the ground', () => { G.passTime(0.05); if (e.pick < 0.75) go(['Splash!', 'gone, and faster than you thought it could be'], 'Thumped my poles and an alligator left the trail in one second flat.'); else { G.passTime(0.3); go(['It hisses and stays put', 'you find a longer way round']); } }],
+      ...(Gear.canShoot(st) ? [['📷 One photo, from right here', () => { snapshot('An alligator across the trail'); go(['Got it', 'zoom is a wonderful thing']); }]] : []),
+      ['🥾 Step over the tail', () => { if (hard && e.pick < 0.5) { st.energy = Math.max(0, st.energy - 35); st.blisters = Math.min(100, st.blisters + 12); G.passTime(0.3); go(['The tail whips round', 'it knocks you flat. Bruised shin, loud heartbeat, lesson learned'], 'Tried to step over an alligator. It objected, with its tail.'); } else go(['You got away with it', 'do not tell anyone you did that']); }]
+    ]);
+  }
+  const HANDLE = { water: atWater, town: atTown, hiker: atHiker, magic: atMagic, fork: atFork, bear: atBear, gator: atGator, piece: (e) => (moments.has(e.id) ? moments.handle(e) : atPiece(e, { S, calm, ask, done, note, G, season, MI, dir, jumpTo: (m) => G.jumpTo(m) })), snake: (e) => moments.encounter(e), forage: (e) => moments.encounter(e), crew: (e) => moments.encounter(e) };
+
+  // the first thing within `move` metres of walking: how far to go before stopping for it
+  function next(move) {
+    const s = S().s, d = dir();
+    let best = null;
+    for (const e of points) {
+      if (e.way && e.way !== d) continue;
+      if ((calm() && SKIP_CALM.has(e.kind)) || (Math.abs(e.s - s) < move + 60 && moments.offSeason(e))) continue;
+      const ahead = (e.s - s) * d, stop = STANDOFF[e.kind] || 0;
+      if (ahead > move + 20 || ahead <= stop - 6 || (stop === 0 && ahead <= 1e-6)) continue;
+      if (stop && S().past[key(e)]) continue;
+      const go = Math.max(0, ahead - stop);
+      if (go <= move && (!best || go < best.go)) best = { go, e };
+    }
+    return best;
+  }
+  const moments = makeMoments({ G, S, ask, done, note, calm, MI, date, esc, snapshot, sheet, setSacts: (o) => { sacts = o; }, closeSheet, dir, HIKERS: C.HIKERS, points, prog, total: TOTAL, leave, fade: (e) => { const o = objs.get(e); if (o) o.gone = 1; }, crossings: () => [...roadPts] });
+  const roads = makeRoads({ scene, D, groundH, world: G.world, getS: () => S().s, getDir: () => dir(), crossText: (e) => (TOWNS[e.m]?.cross || e.name).replace(/\s*·.*/, ''), hasDepot: (e) => (TOWNS[e.m] ? (TOWNS[e.m].depot ? 'depot' : (TOWNS[e.m].name || e.name)) : null) });
+  const roadPts = [...points.filter((e) => e.kind === 'town'), ...roadOnly].sort((a, b) => a.s - b.s);
+  fest = makeFestival({ G, S, ask, done, note, calm, MI, dateRaw, esc, snapshot, hikers: C.HIKERS, tag: (back) => moments.tagRow(back) });
+  const tapTown = (ray) => roads.hit(ray), openTown = (e) => { delete S().past[key(e)]; G.setWalking(false); HANDLE.town(e); };
+  function fire(e) { if (STANDOFF[e.kind]) S().past[key(e)] = 1; HANDLE[e.kind](e); }
+
+  /* ---------- things standing beside the trail ---------- */
+  const objs = new Map(), P = {}, Q = {};
+  function build(e) {
+    const g = [], a = D.pathPos(Math.max(0, e.s - 3), P), b = D.pathPos(Math.min(D.TOTAL_M, e.s + 3), Q);
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1, d = dir(), fx = (b.x - a.x) / len * d, fz = (b.z - a.z) / len * d, p = D.pathPos(e.s, {});
+    const put = (o, side, along = 0, turn = 0) => {
+      const x = p.x - fz * side + fx * along, z = p.z + fx * side + fz * along;
+      o.position.set(x, groundH(x, z), z); o.rotation.y = Math.atan2(-fx, -fz) + turn; scene.add(o); g.push({ o, x, z, rx: -fz, rz: fx, fx, fz });
+    };
+    if (e.kind === 'hiker') { const h = C.HIKERS[Math.floor(e.pick * C.HIKERS.length)], p = hiker(h.id); p.group.userData.person = p; put(p.group, 0.75, 0, 0.25); }
+    if (e.kind === 'magic') put(cooler(), 1.3, 0, -0.35);
+    if (e.kind === 'fork') { const l = e.pick < 0.5; put(post(l ? 0xf2590c : 0x2b63c4), -1.05); put(post(l ? 0x2b63c4 : 0xf2590c), 1.05); }
+    if (e.kind === 'bear') put(bear(), 0.3, 0, 0.55);
+    if (e.kind === 'gator') { const q = gator(2.3 + e.pick * 1.3, e.pick < 0.35); q.userData.gator.u.uAmp.value = 0.05; put(q, 0.1, 0, Math.PI / 2 - 0.3); }
+    if (e.kind === 'snake') { const sn = coiled(e.sp || 'diamondback'); sn.scale.setScalar(1.25); put(sn, -0.3, 0.3, 0.1); }
+    if (e.kind === 'forage') { put(patch(e.food), 1.55, 0); put(patch(e.food), 2.6, 1.1, 1); }
+    if (e.kind === 'crew') { put(blowdown(), 0.4, 0); for (const [id, al, t] of [[8, 1.25, 0], [9, -1.25, Math.PI]]) { const p = hiker(id); p.group.userData.person = p; put(p.group, -0.5, al, t); } }
+    return { g, leaving: 0 };
+  }
+  const drop = (o) => o.g.forEach((x) => scene.remove(x.o));
+  function tick(t, dt) {
+    const s = S().s, d = dir();
+    roads.tick(dt, roadPts);
+    fest.tick();
+    for (const e of roadPts) { const k = key(e); if (S().past[k] && Math.abs(e.s - s) > 26) delete S().past[k]; }   // walk away and come back (or turn round) and the road stops you again
+    for (const e of points) {
+      if (!STANDOFF[e.kind] || e.kind === 'town' || e.kind === 'piece' || (calm() && SKIP_CALM.has(e.kind))) continue;
+      const ahead = (e.s - s) * d;
+      let o = objs.get(e);
+      const want = ahead < 90 && ahead > -25 && (o || !moments.offSeason(e)) && !o?.gone && (!o || o.leaving < (o.g[0]?.o.userData.person ? 25 : 6));
+      if (o && !want) { drop(o); objs.delete(e); continue; }
+      if (!o && want && !S().past[key(e)]) { o = build(e); objs.set(e, o); }
+      if (!o) continue;
+      for (const { o: m, rx, rz, fx, fz } of o.g) {
+        if (o.leaving && m.userData.person) {                    // a friend heads on up the trail
+          const v = 1.35 * (G.pace?.() || 1); m.position.x += fx * dt * v; m.position.z += fz * dt * v; m.position.y = groundH(m.position.x, m.position.z);
+          m.rotation.y = Math.atan2(fx, fz); m.userData.person.update(dt, { speed: v, load: 0.3 }); continue;
+        }
+        if (o.leaving) {                                        // the animal walks off into the woods
+          m.position.x += rx * dt * 3.2; m.position.z += rz * dt * 3.2; m.position.y = groundH(m.position.x, m.position.z);
+          m.rotation.y = Math.atan2(rx, rz);
+        }
+        if (m.userData.beast) m.userData.beast.update(dt, { speed: o.leaving ? 3.2 : 0, graze: !o.leaving && Math.sin(t * 0.33 + e.s) > 0.1 ? 0.9 : 0, alert: 0.5, lookY: Math.sin(t * 0.5) * 0.7 }, Math.abs(e.s - s));
+        if (m.userData.gator) { const u = m.userData.gator.u; u.uPhs.value += dt * (o.leaving ? 7 : 0.4); u.uAmp.value = o.leaving ? 0.13 : 0.03; }
+        if (m.userData.tail) m.userData.tail.rotation.z = Math.sin(t * 70) * 0.35;
+        if (m.userData.head) m.userData.head.rotation.x = Math.sin(t * 0.8) * 0.18 + 0.08;
+        if (m.userData.person) m.userData.person.update(dt, { speed: 0, talk: Math.abs(e.s - s) < 8 && !!S().met });
+      }
+      if (o.leaving) o.leaving += dt;
+    }
+  }
+  const reset = () => { for (const o of objs.values()) drop(o); objs.clear(); $('event').classList.add('hidden'); closeSheet(); };
+  // after an about-face the people and animals beside the trail are set out again facing the new way
+  const turn = () => { for (const o of objs.values()) drop(o); objs.clear(); };
+  // where to look while stopped in front of something
+  function focus() {
+    for (const [e, o] of objs) if (Math.abs(e.s - S().s) < 20 && !o.leaving && e.kind !== 'fork' && e.kind !== 'piece') { const m = o.g[0].o; return { x: m.position.x, z: m.position.z }; }
+    return null;
+  }
+
+  /* ---------- pack, logbook, journal, planner ---------- */
+  function packRows() {
+    const st = S(), a = ahead2();
+    return `${row('Pack weight', `${U.weight(st).toFixed(1)} lb (${Gear.totals(st).lb.toFixed(1)} lb base)`)}${row('Water', `${st.water.toFixed(1)} of ${U.cap(st)} L`)}
+      ${row('Food', `${st.food.toFixed(1)} lb · about ${(st.food / U.FOOD_PER_MILE).toFixed(0)} miles`)}${row('Feet', st.blisters < 15 ? 'fine' : st.blisters < 45 ? `hot spots (${Math.round(st.blisters)}%)` : `blistered (${Math.round(st.blisters)}%)`)}
+      ${st.bw ? row('Body weight', `${Math.round(st.bw)} lb (${st.bw >= st.bw0 ? '+' : '−'}${Math.abs(Math.round(st.bw - st.bw0))} since the start)`) : ''}${row('Moleskin', `${st.kits} patches`)}${moments.packRow(row)}${row('Energy', `${Math.round(st.energy)}%`)}${row('Temperature', `${Math.round(temp(G.rain()))}°F`)}${st.sick > 0 ? row('Stomach', `upset for ${st.sick.toFixed(0)} more miles`) : ''}
+      ${a.water ? row('Next water', `${a.water.mi.toFixed(1)} mi · ${esc(a.water.name)}`) : ''}${a.town ? row('Next town', `${a.town.mi.toFixed(1)} mi · ${esc(a.town.name)} (${LEVEL[a.town.level]})`) : ''}
+      <p>Walking speed ${Math.round(U.speedFactor(st) * 100)}% of normal. Extra pounds and blisters slow you.</p>`;
+  }
+  function refresh() { const el = $('pk_rows'); if (el && !$('sheet').classList.contains('hidden')) el.innerHTML = packRows(); }
+  function packSheet(msg) {
+    const st = S();
+    sheet(`<h2>🎒 ${esc(you())}’s pack</h2>${msg ? `<p class="good">${msg}</p>` : ''}<div id="pk_rows">${packRows()}</div>
+      <div class="choices"><button data-s="gear" class="primary">Change what you carry</button><button data-s="eat">🥜 Eat a snack (0.4 lb)</button><button data-s="skin"${st.kits ? '' : ' disabled'}>🩹 Treat feet with moleskin</button>
+      <button data-s="dump">Pour out a liter</button><button data-s="leave">Leave 2 lb of food behind</button><button data-s="close">Close</button></div>`);
+    sacts = {
+      gear: () => gearSheet(st, (html) => (sheet(html), sacts), { onClose: () => { G.save(); packSheet(); } }),
+      eat: () => packSheet(U.eat(st, 0.4, 18) ? 'Trail mix. Better already.' : 'The food bag is empty. Find a town.'),
+      skin: () => { st.kits--; U.moleskin(st); G.passTime(0.15); packSheet('Taped up. The hot spots ease.'); },
+      dump: () => { st.water = Math.max(0, st.water - 1); packSheet('Lighter already.'); },
+      leave: () => { st.food = Math.max(0, st.food - 2); packSheet('Left in a hiker box.'); },
+      close: () => { closeSheet(); G.save(); }
+    };
+  }
+  function logbook(sh) {
+    const st = S(), mine = st.logs[sh.m];
+    sheet(`<h2>📖 ${esc(sh.n)}</h2><p>The register, in a plastic bag nailed to the wall. Some entries were written for the game; the ones marked 🥾 were left by real players.</p>
+      ${C.logbook(sh.m).map((x) => `<p class="entry">“${esc(x.t)}” <b>— ${esc(x.n)}</b></p>`).join('')}
+      <div id="lg_real"><p class="note">Looking for entries by real players…</p></div>
+      ${mine ? `<p class="entry mine">“${esc(mine)}” <b>— ${esc(you())}</b></p>` : `<p><input id="lg_text" maxlength="120" placeholder="Write your entry…" style="width:100%"></p>`}
+      <div class="choices">${mine ? '' : '<button data-s="sign">✍️ Sign the logbook</button>'}<button data-s="close">Close the book</button></div>`);
+    sacts = {
+      sign: async () => { const t = $('lg_text').value.trim() || `${you()} was here.`; if (N.wanted() && !PREVIEWLOG()) { try { const r = await N.signLog(sh.m, you(), t); if (r.error) { G.toast('The pen skips', r.error, 6); return; } } catch { /* offline: it stays in your own book */ } } st.logs[sh.m] = t; note(`Signed the register at ${sh.n}: “${t}”`); G.save(); logbook(sh); },
+      close: closeSheet
+    };
+    const box = $('lg_real'); N.readLog(sh.m).then((r) => { if (!box.isConnected) return; box.innerHTML = (r.entries || []).map((x) => `<p class="entry">🥾 “${esc(x.text)}” <b>— ${esc(x.name)}</b> <small>${new Date(x.at).toLocaleDateString()}</small> <button data-rep="${x.id}" style="min-height:28px;padding:2px 8px;font-size:11px;opacity:.65">${N.isOwner() ? '🗑 delete' : '⚑ report'}</button></p>`).join(''); box.onclick = (e) => { const id = +e.target.dataset?.rep; if (!id) return; (N.isOwner() ? N.eraseLog(id) : N.reportLog(id)).catch(() => {}); e.target.closest('p').remove(); G.toast(N.isOwner() ? 'Entry deleted' : 'Thanks, reported', '', 2.5); }; }).catch(() => { if (box.isConnected) box.innerHTML = ''; });
+  }
+  function journal() {
+    const st = S(), items = [...st.journal].reverse();
+    sheet(`<h2>📓 ${esc(you())}’s journal</h2>${items.length ? '' : '<p>Nothing yet. Walk a while, or take a photo.</p>'}
+      ${items.map((e) => `<p class="entry"><small>Day ${e.day} · ${e.date} · mile ${e.mile}</small><br>${esc(e.text)}${e.photo && photos[e.photo] ? `<img src="${photos[e.photo]}" alt="">` : ''}</p>`).join('')}
+      <div class="choices"><button data-s="save">⬇️ Save journal as a page</button><button data-s="close">Close</button></div>`);
+    sacts = {
+      close: closeSheet,
+      save: () => download(`${you()} AT journal.html`, 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(you())} on the Florida Trail</title><body style="font:16px Georgia;max-width:640px;margin:30px auto;padding:0 16px"><h1>${esc(you())} on the Florida Trail</h1>${st.journal.map((e) => `<h3>Day ${e.day} · ${e.date} · mile ${e.mile}</h3><p>${esc(e.text)}</p>${e.photo && photos[e.photo] ? `<img style="width:100%" src="${photos[e.photo]}">` : ''}`).join('')}`)
+    };
+  }
+  function download(name, type, text) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  const planData = { total: TOTAL, shelters: D.META.shelters, towns: L.towns, water, eleFt: (m) => D.eleAt(clamp(m, 0, TOTAL) * MI) * 3.28084, latAt: (m) => D.latAt(clamp(m, 0, TOTAL) * MI) };
+  function planner(opts) {
+    const st = S(), o = opts || { route: st.route, start: st.start, mpd: st.mpd, zeroEvery: 7 };
+    const days = itinerary(o, planData), warn = J.warnings(o.route, o.start, o.mpd, TOTAL, days.length);
+    sheet(`<h2>🗓️ Itinerary planner</h2>
+      <label class="opt"><span>Direction</span><select id="pl_route">${Object.entries(J.ROUTES).map(([k, v]) => `<option value="${k}"${k === o.route ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="opt"><span>Start date</span><input id="pl_date" type="date" value="${o.start}"></label>
+      <label class="opt"><span>Miles per hiking day</span><input id="pl_mpd" type="number" min="6" max="30" value="${o.mpd}"></label>
+      <label class="opt"><span>Zero days</span><select id="pl_zero">${[[0, 'None'], [7, 'One a week'], [10, 'One in ten days'], [14, 'One in two weeks']].map(([v, t]) => `<option value="${v}"${v === o.zeroEvery ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      <p><b>${days.length} days</b>, finishing about ${J.fmtDate(days.at(-1).date)} ${days.at(-1).date.getUTCFullYear()} · ${(TOTAL / days.filter((d) => d.miles).length).toFixed(1)} mi per walking day</p>
+      ${warn.length ? `<p class="warn">${warn.join(' ')}</p>` : ''}
+      <div class="choices"><button data-s="csv">⬇️ Download as a spreadsheet (CSV)</button><button data-s="close">Close</button></div>
+      <div class="plan">${days.map((d) => `<div class="day"><b>Day ${d.day} · ${J.fmtDate(d.date)}</b> ${d.miles ? `${d.miles.toFixed(1)} mi (mile ${d.from.toFixed(0)} → ${d.to.toFixed(0)}), ${Math.round(d.up).toLocaleString()} ft up` : ''}<br><small>${d.miles ? '⛺ ' : ''}${esc(d.sleep)}${d.towns.length ? ' · 🏘️ ' + esc(d.towns.join(', ')) : ''}${d.miles ? ` · 💧 ${d.water} · ${d.season}` : ''}</small></div>`).join('')}</div>`);
+    const again = () => planner({ route: $('pl_route').value, start: $('pl_date').value || o.start, mpd: clamp(+$('pl_mpd').value || 14, 6, 30), zeroEvery: +$('pl_zero').value });
+    $('pl_route').onchange = () => { $('pl_date').value = J.DEFAULT_START[$('pl_route').value]; again(); };
+    $('pl_date').onchange = $('pl_mpd').onchange = $('pl_zero').onchange = again;
+    sacts = { csv: () => download('AT itinerary.csv', 'text/csv', toCSV(days)), close: closeSheet };
+  }
+
+  return { waterHere, openWater: (e, walking) => atWater(e, true, walking), depotOf: (e) => roads.depotOf(e), fest, moments, tapTown, openTown, next, fire, tick, refresh, reset, turn, focus, setup, packSheet, logbook, journal, planner, snapshot, note, ahead: ahead2, day, date, temp, season, sun, prog, dir, points, water, ask, done };
+}

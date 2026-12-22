@@ -1,0 +1,22 @@
+{
+  "name": "floridatrail",
+  "version": "1.0.0",
+  "description": "First-person Florida Trail hiking game",
+  "scripts": {
+    "build": "node build.mjs",
+    "preview": "PREVIEW=1 node build.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tonyispht/FloridaTrail.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tonyispht/FloridaTrail/issues"
+  },
+  "homepage": "https://github.com/tonyispht/FloridaTrail#readme",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.180.0"
+  },
+  "private": true
+}
