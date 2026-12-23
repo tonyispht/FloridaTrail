@@ -3,6 +3,7 @@ import * as L from '../data/logistics.json';
 import * as J from './journey.js';
 import * as U from './supplies.js';
 import * as Gear from './gear.js';
+import { sharedHiker } from './myhiker.js';
 import { gearSheet } from './gearui.js';
 import * as C from './culture.js';
 import { itinerary, toCSV } from './planner.js';
@@ -117,10 +118,11 @@ export function createTrail(G) {
   let lockMode = null;
   function setup(begin, form = {}) {
     if ('lockMode' in form) lockMode = form.lockMode; if (lockMode) form = { ...form, mode: lockMode };
-    const st = S(), name = form.name || st.name || C.NAMES[Math.floor(Math.random() * C.NAMES.length)];
+    const st = S(), name = form.name || st.name || (!st.ownHiker && sharedHiker()?.name) || C.NAMES[Math.floor(Math.random() * C.NAMES.length)];
     Gear.ensure(st);
     const f = { route: 'nobo', mpd: 16, days: 4, mode: st.mode || 'challenge', kind: st.type || 'hiker', cash: st.cash0 || 1500, ...form };
     sheet(`<h2>${lockMode === 'peaceful' ? 'Plan your peaceful walk' : lockMode === 'challenge' ? 'Plan your real hike' : 'Plan your thru-hike'}</h2>
+      <button class="swap" data-trails aria-label="Change trail">🧭 <b>Florida Trail</b> <span>Change trail ▾</span></button>
       <label class="opt"><span>Trail name</span><span><input id="su_name" maxlength="18" value="${esc(name)}"> <button data-s="dice" title="Another name">🎲</button></span></label>
 ${BACKEND ? `
       <p style="font-size:11.5px;opacity:.65;margin:-2px 0 6px">Your trail name and stats show on the public leaderboard (you can hide yourself from the menu).</p>` : ''}
@@ -135,6 +137,7 @@ ${BACKEND ? `
       <label class="opt" id="su_mpdrow"><span>Calendar pace</span><select id="su_mpd">${[6, 8, 10, 12, 14, 16, 18, 20].map((n) => `<option value="${n}"${n === 16 ? ' selected' : ''}>${n} miles a day</option>`).join('')}</select></label>
       <p id="su_fkt" class="note hidden">The record for the whole trail, with a crew, is 19 days 12 hours 13 minutes (Deanna Doane, 2025); the fastest self-supported hike listed is 31 days 4 hours 38 minutes (Miranda Pridgen, 2023). You carry a small vest pack, meet your crew at road crossings, and sleep in short naps. The clock runs on your moving time plus every stop.</p>
       <button data-s="look" style="width:100%;margin-bottom:6px">👤 Your hiker: looks, clothes and tattoos</button>
+      <p style="font-size:11.5px;opacity:.65;margin:-2px 0 6px">${st.ownHiker ? 'This hiker walks only this trail. You can change that in the hiker screen.' : 'Your hiker comes with you on all four trails: make it once, change it anywhere.'}</p>
       <button data-s="gear" style="width:100%">🎒 Choose your gear · ${Gear.totals(st).lb.toFixed(1)} lb · $${Math.round(Gear.totals(st).cost).toLocaleString()}</button>
       <p id="su_warn" class="warn"></p>
       <p>The season, daylight and weather follow your start date and calendar pace. Carry as much or as little as you like.</p>
@@ -151,7 +154,7 @@ ${BACKEND ? `
       track('preset', { id: pp.id });
       st.look = JSON.parse(JSON.stringify(pp.look)); st.look.pack ||= {}; st.look.tattoos ||= [];
       if (pp.gear) { Gear.preset(st, pp.gear); st.water = st.waterCap; }
-      G.ensurePlayer?.(); G.save?.();
+      G.keepHiker?.(); G.ensurePlayer?.(); G.save?.();
       setup(begin, { ...val(), name: $('su_name').value, days: f.days, preset: pp.id, dog: pp.dog || 'none', kind: pp.kind || 'hiker', mode: lockMode || pp.mode || $('su_mode').value });
     };
     $('su_route').value = f.route; $('su_mpd').value = f.mpd >= 20 && f.kind === 'fkt' ? 16 : f.mpd; $('su_mode').value = f.mode; $('su_kind').value = f.kind; $('su_cash').value = f.cash; kindUi(); if (f.start) $('su_date').value = f.start;
@@ -170,7 +173,7 @@ ${BACKEND ? `
       if (kind === 'fkt') { Gear.preset(t, 'fkt'); t.look = fktLook(t.look); t.fkt = { t0: 0 }; t.hikerSec = 0; t.fktStop = 0; t.food = 4; }
       t.water = t.waterCap; if (kind !== 'fkt') t.food = f.days * 2;
       t.dog = dog && dog !== 'none' ? { kind: dog } : null; t.dogOut = false;
-      closeSheet();
+      G.shareName?.(); closeSheet();
       note(`${t.name}${kind === 'fkt' ? ', a fastest-known-time runner,' : ''} set out ${v.route === 'sobo' ? 'from Fort Pickens, heading for the swamp' : 'north from Oasis, into Big Cypress'}.`);
       begin();
     };
