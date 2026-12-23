@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as D from './data.js';
 import { pondAt } from './ponds.js';
 import { ATM } from './sky.js';
-import { makeMaterials, bakeTrees, impostorMaterial, uHole, uHoleB, uGndR, uImp, uOpen, uNorth, VIEWS } from './materials.js';
+import { makeMaterials, bakeTrees, impostorMaterial, uHole, uHoleB, uGndR, uEdgeR, uImp, uOpen, uNorth, VIEWS } from './materials.js';
 export { uHoleB, uOpen };
 import { makeFlora } from './flora.js';
 import { rng, hash2, noise2, clamp, lerp, smooth } from './util.js';
@@ -11,12 +11,12 @@ import { rng, hash2, noise2, clamp, lerp, smooth } from './util.js';
 const CH = 24, VN0 = 17, HALF_B = 1200, CELL_B = 12;
 // r: how far real plants are grown (m); lod: stretches the distances at which plants change to simpler versions; imp: density of the distant woods, impR: how far they reach
 export const QUALITY = {
-  low: { r: 62, ground: 20, density: 0.62, imp: 0.5, impR: 520, lod: 0.62, shadow: 1024, pr: 1, msaa: 0, det: 0 },
-  med: { r: 84, ground: 32, density: 0.85, imp: 0.85, impR: 700, lod: 0.72, shadow: 1536, pr: 1.35, msaa: 2, det: 1 },
-  high: { r: 108, ground: 48, density: 1, imp: 1.1, impR: 900, lod: 1, shadow: 2048, pr: 1.8, msaa: 4, det: 1 },
+  low: { r: 62, ground: 32, density: 0.62, imp: 0.5, impR: 520, lod: 0.82, shadow: 1024, pr: 1.25, msaa: 0, det: 0 },
+  med: { r: 84, ground: 48, density: 0.85, imp: 0.85, impR: 700, lod: 0.92, shadow: 1536, pr: 1.35, msaa: 2, det: 1 },
+  high: { r: 108, ground: 66, density: 1, imp: 1.1, impR: 900, lod: 1.15, shadow: 2048, pr: 1.8, msaa: 4, det: 1 },
   // Ultra: for flagship phones and gaming PCs. Wider and denser woods (pack < 1 packs the scatter grids tighter), finer terrain mesh (vn),
   // 4K sun shadows over a wider box, volumetric fog and light shafts, sharper AO and soft focus (see post.js), sun flare.
-  ultra: { r: 132, ground: 84, density: 1.25, imp: 1.6, impR: 1100, lod: 1.7, shadow: 4096, pr: 2.2, msaa: 4, ultra: true, vn: 25, pack: 0.86, shadowExt: 42, det: 2 }
+  ultra: { r: 132, ground: 100, density: 1.25, imp: 1.6, impR: 1100, lod: 1.7, shadow: 4096, pr: 2.2, msaa: 4, ultra: true, vn: 25, pack: 0.86, shadowExt: 42, det: 2 }
 };
 
 /* ---------- where is the trail? ---------- */
@@ -212,6 +212,9 @@ const SHADY = { [H.swamp]: 0.16, [H.cypress]: 0.42, [H.hammock]: 0.16, [H.shrubw
 const springs = (mi) => (sandy(mi) || mi > 1083 ? 1 : Math.abs(mi - 442.1) < 0.8 || Math.abs(mi - 424.3) < 0.6 ? 0.85 : mi > 912 && mi < 925 ? 0.55 : Math.abs(mi - 781.3) < 0.4 ? 0.5 : 0);
 const CC = new THREE.PerspectiveCamera(), FR = new THREE.Frustum(), SP = new THREE.Sphere();
 // add plant i of a packed group to a level's instance buffers (they double in size when full)
+const WILD = 24 / 7, thinAt = (rho) => 170 / Math.pow(Math.max(rho, 0.02), 0.55);                      // how far off a tree of that rank still stands
+const OUT = 3, clampN = (v, a, b) => Math.max(a, Math.min(b, v));      // rings of picture-only patches round the grown ones
+const WS = 7;                                          // numbers kept per plant: middle x y z, radius, width, height, place in the order
 function put(l, g, i) {
   const a0 = l.meshes[0]; if (!a0) return; let cap = a0.instanceMatrix.count;
   if (l.n >= cap) for (const m of l.meshes) { const nm = new Float32Array(cap * 32), nc = new Float32Array(cap * 6); nm.set(m.instanceMatrix.array); nc.set(m.instanceColor.array); m.dispose(); m.instanceMatrix = new THREE.InstancedBufferAttribute(nm, 16); m.instanceColor = new THREE.InstancedBufferAttribute(nc, 3); }
@@ -232,7 +235,7 @@ export class World {
   constructor(scene, farScene, T, renderer, quality) {
     this.scene = scene; this.farScene = farScene;
     this.M = makeMaterials(T);
-    const F = makeFlora(); this.species = F.S;
+    const F = makeFlora(COVERS); this.species = F.S;
     this.samples = {};
     for (const name of TALL) {
       const pts = []; let reach = 0;
@@ -260,7 +263,7 @@ export class World {
       const k = { name, v: vi, far: sp.far, h: v.h, reach: v.reach, cell: v.cell, cover: COVERS.has(name), lods: v.lods.map((l) => ({ meshes: mk(l, false), n: 0 })), sh: SHADOWLESS.has(name) ? null : { meshes: mk(v.lods[Math.min(v.lods.length - 1, sp.imp || !COVERS.has(name) ? 1 : v.lods.length - 1)], true), n: 0 } };
       this.kinds.push(k); (this.kindOf[name] ||= []).push(k);
     });
-    this.chunks = new Map(); this.queue = []; this.q = QUALITY.med; this.dirty = true; this.vistas = [];
+    this.chunks = new Map(); this.outer = new Map(); this.queue = []; this.q = QUALITY.med; this.dirty = true; this.vistas = [];
     // mid terrain
     const nb = HALF_B * 2 / CELL_B + 1;
     this.nb = nb;
@@ -273,17 +276,16 @@ export class World {
     gf.setAttribute('aForest', new THREE.BufferAttribute(new Float32Array(this.nf * this.nf), 1));
     this.far = new THREE.Mesh(gf, this.M.far); this.far.frustumCulled = false; farScene.add(this.far);
     // distant trees: baked pictures of the trees above, lit live. near = the grown trees past their last level, wide = the woods beyond
-    this.bake = bakeTrees(renderer, F.S, this.M, 2048);
+    this.bake = bakeTrees(renderer, F.S, this.M, quality === 'high' || quality === 'ultra' ? 2048 : 1536);
     this.bake.shed = ['baldcypress', 'pondcypress', 'maple', 'turkeyoak'].flatMap((n) => F.S[n].v.map((v) => v.cell));      // the ones that drop their leaves
-    this.M.impostor = impostorMaterial(this.bake, F.S.oak.far[1]);
+    this.M.impostor = impostorMaterial(this.bake);
     const card = (cap) => {
       const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
       g.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4)); g.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4)); g.setAttribute('iC', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3)); g.instanceCount = 0;
       const m = new THREE.Mesh(g, this.M.impostor); m.frustumCulled = false; m.receiveShadow = false; m.userData.cap = cap; scene.add(m); return m;
     };
-    this.imp = card(16000); this.impNear = card(5000);
-    // shrubs have no pictures of their own: past their last level they borrow a round-crowned tree's, squashed to their size, so far shores keep their thickets
-    for (const [n, from] of [['scruboak', 'liveoak'], ['myrtle', 'oak'], ['bay', 'magnolia'], ['titi', 'magnolia']]) for (const k of this.kindOf[n] || []) { const s = this.kindOf[from]?.find((q) => q.cell >= 0); if (s) k.sub = s.cell; } this.imp.renderOrder = 4; this.impNear.renderOrder = 3;
+    this.imp = card(24000); this.impNear = card(12000); this.impOut = card(26000); this.impOut.renderOrder = 4; this.impNear = card(5000);
+    this.imp.renderOrder = 4; this.impNear.renderOrder = 3;
     this.midC = null; this.farC = null; this.camKey = null; this.shKey = null;
   }
 
@@ -292,11 +294,12 @@ export class World {
   refresh(list) {
     if (!list?.length) return; let far = false; const L = []; for (const p of list) { if (!isFinite(p.x) || !isFinite(p.z)) continue; if (p.carve) far = true; L.push([p.x, p.z, p.reach ?? (p.carve ? 150 : Math.max(p.r > 0 ? p.r : 0, p.shape && !(p.r > 0) ? 60 : 0) + 9)]); }
     for (const [id, c] of this.chunks) { const x0 = c.cx * CH - 2, z0 = c.cz * CH - 2, w = CH + 4; if (L.some(([x, z, r]) => { const dx = Math.max(x0 - x, 0, x - x0 - w), dz = Math.max(z0 - z, 0, z - z0 - w); return dx * dx + dz * dz < r * r; })) { this.drop(c); this.chunks.delete(id); } }
+    for (const [id, c] of this.outer) { const x0 = c.cx * CH - 2, z0 = c.cz * CH - 2, w = CH + 4; if (L.some(([x, z, r]) => { const dx = Math.max(x0 - x, 0, x - x0 - w), dz = Math.max(z0 - z, 0, z - z0 - w); return dx * dx + dz * dz < r * r; })) c.stale = true; }
     if (far) this.midC = null; this.dirty = true;
   }
   reset() {
     for (const c of this.chunks.values()) this.drop(c);
-    this.chunks.clear(); this.queue = []; this.midC = this.farC = null; this.dirty = true;
+    this.chunks.clear(); this.outer.clear(); this.outDirty = true; this.queue = []; this.midC = this.farC = null; this.dirty = true;
   }
   // keep shrubs out of the spots where someone or something stands beside the trail
   keepClear(metres) {
@@ -353,14 +356,35 @@ export class World {
   }
   // a tree trunk within r metres: { x, z, y, r } with r its radius at a squirrel's height
   trunksIn(x, z, r) {                                      // every trunk within r metres: { x, z, r }
-    const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const k = p.k; if (!TRUNKS[k.name]) continue; k.tr ??= trunkR(this.species[k.name].v[k.v]); if (k.tr) for (let i = 0; i < p.n; i++) { const X = p.w[i * 6], Z = p.w[i * 6 + 2]; if (Math.hypot(X - x, Z - z) < r) L.push({ x: X, z: Z, r: Math.max(0.07, k.tr * p.w[i * 6 + 4] * (/cypress/.test(k.name) ? 1.7 : 1.15)) }); } } }
+    const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const k = p.k; if (!TRUNKS[k.name]) continue; k.tr ??= trunkR(this.species[k.name].v[k.v]); if (k.tr) for (let i = 0; i < p.n; i++) { const X = p.w[i * WS], Z = p.w[i * WS + 2]; if (Math.hypot(X - x, Z - z) < r) L.push({ x: X, z: Z, r: Math.max(0.07, k.tr * p.w[i * WS + 4] * (/cypress/.test(k.name) ? 1.7 : 1.15)) }); } } }
     return L;
   }
   trunkNear(x, z, r, seed = 0) {
-    const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const w = TRUNKS[p.k.name]; if (!w) continue; for (let i = 0; i < p.n; i++) { const d = Math.hypot(p.w[i * 6] - x, p.w[i * 6 + 2] - z); if (d < r && d > 0.8) L.push([d, p, i]); } } }
-    if (!L.length) return null; L.sort((a, b) => a[0] - b[0]); const [d, p, i] = L[Math.min(L.length - 1, seed)], k = p.k; k.tr ??= trunkR(this.species[k.name].v[k.v]); return k.tr ? { x: p.w[i * 6], z: p.w[i * 6 + 2], y: p.m[i * 16 + 13], r: k.tr * p.w[i * 6 + 4], h: k.h * p.w[i * 6 + 5], d } : null;
+    const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const w = TRUNKS[p.k.name]; if (!w) continue; for (let i = 0; i < p.n; i++) { const d = Math.hypot(p.w[i * WS] - x, p.w[i * WS + 2] - z); if (d < r && d > 0.8) L.push([d, p, i]); } } }
+    if (!L.length) return null; L.sort((a, b) => a[0] - b[0]); const [d, p, i] = L[Math.min(L.length - 1, seed)], k = p.k; k.tr ??= trunkR(this.species[k.name].v[k.v]); return k.tr ? { x: p.w[i * WS], z: p.w[i * WS + 2], y: p.m[i * 16 + 13], r: k.tr * p.w[i * WS + 4], h: k.h * p.w[i * WS + 5], d } : null;
   }
 
+  // what a place is like, by the nearest mile of trail (kept for each 96 m square, so it never changes while you walk)
+  place(x, z) {
+    if (this.placeId !== D.frame.id) { this.placeId = D.frame.id; this.places = new Map(); } const a = Math.floor(x / 96), b = Math.floor(z / 96), k = a + ',' + b; let v = this.places.get(k); if (v) return v;
+    const t = nearest((a + 0.5) * 96, (b + 0.5) * 96, 1300), mid = t ? t.s / D.MI : this.playerMile, rowA = 0.6 + Math.floor(mid / 3) * 0.7; v = { reg: regionOf(mid), isle: sandy(mid), dike: dikeAt(mid, D.surfaceAt(mid)[1]), ca: Math.cos(rowA), sa: Math.sin(rowA), F: {} }; this.places.set(k, v); return v;
+  }
+  // One possible tree to every 3.4 m square, always the same one whoever asks: the grown woods round you, the ring of pictures beyond and the far tree
+  // line. rho (0..1) = its rank: far off (far = metres), high ranks are left out first
+  treeAt(i, j, info, taken, far = 0) {
+    const rho = hash2(i + 8, j + 1); if (far && far > thinAt(rho)) return null; let x = (i + hash2(i, j)) * WILD, z = (j + hash2(j, i + 7)) * WILD; const c = this.place(x, z); if (c.isle) return null;
+    const R = rng((Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0); if (R() > this.q.density + 0.12) return null; const hb = habXZ(x, z), F = c.F[hb] ||= flora(hb, c.reg); let t = R(), n = null; for (const [q, w] of F.t) if ((t -= w) <= 0) { n = q; break; } if (!n) return null;
+    let h = groundH(x, z, info); const { d, side, k, sd } = info, ps = info.s, dep = info.w - h, dike = c.dike;
+    const room = k === 0 || k === 6 ? d > 1.9 : k === 2 ? (side > 0 ? d > 13.64 : d > 5.9) : k === 5 || dike ? d > (dike ? 34 : 13) + 1.9 : k === 1 ? d > 4.14 : d > 4.74;
+    if (!room || dep > 1.15 || sd < -3 || (sd < 1 && !/cypress/.test(n)) || (dep > 0.3 && !/cypress|maple|magnolia|oak$/.test(n)) || (d < 3 && this.hidden(ps, d)) || (n === 'liveoak' && d < 4.5) || this.openedByVista(x, z, d) || onPad(x, z, 6)) return null;
+    if (F.rows && n === 'slashpine') { const u = x * c.ca + z * c.sa, v = -x * c.sa + z * c.ca, U = Math.round(u / 3.4) * 3.4, W = Math.round(v / 2.2) * 2.2, id = U.toFixed(1) + W.toFixed(1); if (taken.has(id)) return null; taken.add(id); x = U * c.ca - W * c.sa; z = U * c.sa + W * c.ca; const q = {}; h = groundH(x, z, q); if (q.d < 2.6 || onPad(x, z, 4)) return null; }
+    const s = (n === 'liveoak' ? 0.66 + R() * 0.5 : 0.74 + R() * 0.5) * (n === 'pondcypress' && hb !== H.cypress ? 0.75 : 1), yaw = R() * 7, rx = (R() - 0.5) * 0.05, rz = d < 5 ? -side * 0.03 : (R() - 0.5) * 0.06, a = R(), b = R(), e = R(), q = SPTINT[n], jj = 0.9 + a * 0.2;
+    return { n, x, z, h, d, s, yaw, rx, rz, rho, tint: q ? [q[0] * jj, q[1] * jj, q[2] * jj] : [0.78 + a * 0.4, 0.82 + a * 0.2 + b * 0.16, 0.78 + e * 0.26] };
+  }
+  // the same patch as buildChunk would make, but only its trees and shrubs, as pictures
+  buildOuter(cx, cz) {
+    meshing = true; try { const gi = nearest((cx + 0.5) * CH, (cz + 0.5) * CH, 170), c = { cx, cz, items: {} }; this.plant(c, gi ? gi.s / D.MI : this.playerMile, true); this.pack(c); return this.cards(c); } finally { meshing = false; }
+  }
   buildChunk(cx, cz) { meshing = true; try { return this.buildChunk0(cx, cz); } finally { meshing = false; } }
   buildChunk0(cx, cz) {
     const VN = this.q.vn || VN0, x0 = cx * CH, z0 = cz * CH, step = CH / (VN - 1);
@@ -411,7 +435,7 @@ export class World {
     return c;
   }
 
-  plant(c, mid) {
+  plant(c, mid, outer = false) {
     const x0 = c.cx * CH, z0 = c.cz * CH, dens = this.q.density, pk = this.q.pack || 1, lush = pk < 1;
     const R = rng((Math.imul(Math.round(D.latOf(z0) * 4000), 73856093) ^ Math.imul(Math.round(D.lonOf(x0) * 4000), 19349663)) >>> 0);
     const info = {}, items = c.items;
@@ -425,12 +449,12 @@ export class World {
       else { const h = R(); a.c.push(0.78 + h * 0.4, 0.82 + h * 0.2 + R() * 0.16, 0.78 + R() * 0.26); }
     };
     // anything whose branches would reach into the walking space is stood further back, or left out
-    const stand = (name, x, h, z, d, yaw, s, sy, rx, rz) => {
+    const stand = (name, x, h, z, d, yaw, s, sy, rx, rz, tint) => {
       const sm = this.samples[name];
-      if (!sm) return add(name, x, h, z, yaw, s, sy, rx, rz);
-      if (d > sm.reach * s + 1.4) return add(name, x, h, z, yaw, s, sy, rx, rz);
+      if (!sm) return add(name, x, h, z, yaw, s, sy, rx, rz, tint);
+      if (d > sm.reach * s + 1.4) return add(name, x, h, z, yaw, s, sy, rx, rz, tint);
       const t = nearest(x, z, sm.reach * s + 3);
-      if (!t) return add(name, x, h, z, yaw, s, sy, rx, rz);
+      if (!t) return add(name, x, h, z, yaw, s, sy, rx, rz, tint);
       const cx = t.x, cz = t.z, cs = t.s, len = Math.hypot(x - cx, z - cz) || 1, ox = (x - cx) / len, oz = (z - cz) / len;
       const a = D.pathPos(Math.max(0, cs - 2), {}), b = D.pathPos(cs + 2, {}), L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       const fx = (b.x - a.x) / L, fz = (b.z - a.z) / L, grade = (b.y - a.y) / L, y0 = groundH(cx, cz);
@@ -443,7 +467,7 @@ export class World {
           const along = (V3.x - cx) * fx + (V3.z - cz) * fz, across = Math.abs((V3.x - cx) * fz - (V3.z - cz) * fx), up = V3.y - y0 - grade * along;
           if (across < CLEAR.half && up > CLEAR.low && up < CLEAR.high && Math.abs(along) < 6) hits++;
         }
-        if (hits < 2) return add(name, px, py, pz, yaw, s, sy, rx, rz);
+        if (hits < 2) return add(name, px, py, pz, yaw, s, sy, rx, rz, tint);
       }
     };
     const pick = (list) => { let t = R(); for (const [n, w] of list) { if ((t -= w) <= 0) return n; } return null; };
@@ -455,20 +479,10 @@ export class World {
         fn(x, h, z, info.d, info.side, info.s, info.w - h, info.sd, info.w, info.k);
       }
     };
-    const reg = regionOf(mid), cache = {}, at0 = (x, z) => { const h = habXZ(x, z); return [h, cache[h] ||= flora(h, reg)]; }, isle = sandy(mid), rowA = 0.6 + Math.floor(mid / 3) * 0.7, ca = Math.cos(rowA), sa = Math.sin(rowA), taken = new Set(), burnt = noise2(mid * 0.8, 5) > 0.72, dike = dikeAt(mid, D.surfaceAt(mid)[1]);
+    const reg = regionOf(mid), cache = {}, at0 = (x, z) => { const h = habXZ(x, z); return [h, cache[h] ||= flora(h, reg)]; }, isle = sandy(mid), taken = new Set(), burnt = noise2(mid * 0.8, 5) > 0.72, dike = dikeAt(mid, D.surfaceAt(mid)[1]);
     // how far a trunk must stand from whatever you walk on: roads, levees and rail trails are kept clear
     const room = (d, side, k, m) => k === 0 || k === 6 ? d > m : k === 2 ? (side > 0 ? d > 12.5 + m * 0.6 : d > 4 + m) : k === 5 || dike ? d > (dike ? 34 : 13) + m : k === 1 ? d > 3 + m * 0.6 : d > 3.6 + m * 0.6;
-    scatter(3.4 * (0.92 + 0.08 * pk), (x, h, z, d, side, ps, dep, sd, wy, k) => {
-      if (!room(d, side, k, 1.9) || R() > dens + 0.12 || this.openedByVista(x, z, d) || onPad(x, z, 6) || dep > 1.15 || sd < -3 || isle) return;
-      const [hb, F] = at0(x, z); let n = pick(F.t); if (!n) return;
-      if (sd < 1 && !/cypress/.test(n)) return; if (dep > 0.3 && !/cypress|maple|magnolia|oak$/.test(n)) return;
-      if (this.hidden(ps, d) && d < 3) return;
-      if (F.rows && n === 'slashpine') { const u = x * ca + z * sa, v = -x * sa + z * ca, U = Math.round(u / 3.4) * 3.4, W = Math.round(v / 2.2) * 2.2, id = U.toFixed(1) + W.toFixed(1); if (taken.has(id)) return; taken.add(id); x = U * ca - W * sa; z = U * sa + W * ca; const q = {}; h = groundH(x, z, q); if (q.d < 2.6 || onPad(x, z, 4)) return; }
-      const big = n === 'liveoak', s = (big ? 0.66 + R() * 0.5 : 0.74 + R() * 0.5) * (n === 'pondcypress' && hb !== H.cypress ? 0.75 : 1);
-      if (big && d < 4.5) return;
-      const lean = d < 5 ? -side * 0.03 : (R() - 0.5) * 0.06;
-      stand(n, x, h - 0.05, z, d, R() * 7, s, s, (R() - 0.5) * 0.05, lean);
-    });
+    for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) { const t = this.treeAt(Math.round(x0 / WILD) + i, Math.round(z0 / WILD) + j, info, taken); if (t) stand(t.n, t.x, t.h - 0.05, t.z, t.d, t.yaw, t.s, t.s, t.rx, t.rz, t.tint); }
     scatter(2.3 * pk, (x, h, z, d, side, ps, dep, sd, wy, k) => {
       if (!room(d, side, k, 1.45) || onPad(x, z, 1) || this.openedByVista(x, z, d) || R() > dens || this.hidden(ps, d) || sd < 0.5) return;
       const [hb, F] = at0(x, z), n = pick(F.s); if (!n || n === 'fern') return;
@@ -477,6 +491,7 @@ export class World {
       if (n === 'palmetto') { s *= hb === H.dryprairie ? 0.72 : 1.02; if (burnt) s *= 0.7; }
       stand(n, x, h - 0.03, z, d, R() * 7, s, s * (n === 'knee' ? 0.7 + R() * 0.8 : 1), 0, 0);
     });
+    if (outer) return;
     scatter(0.98 * (lush ? 0.88 : 1), (x, h, z, d, side, ps, dep, sd, wy, k) => {
       if (onPad(x, z, 0) || dep > 0.95) return;
       const [hb, F] = at0(x, z), patch = noise2(x * 0.11 + 40, z * 0.11);
@@ -530,15 +545,31 @@ export class World {
     for (const [name, a] of Object.entries(c.items)) this.kindOf[name].forEach((k, vi) => {
       const ids = []; for (let i = 0; i < a.v.length; i++) if (a.v[i] === vi) ids.push(i);
       if (!ids.length) return;
-      const n = ids.length, m = new Float32Array(n * 16), t = new Float32Array(n * 3), w = new Float32Array(n * 6);
+      const n = ids.length, m = new Float32Array(n * 16), t = new Float32Array(n * 3), w = new Float32Array(n * WS);
       ids.forEach((i, j) => {
         for (let q = 0; q < 16; q++) m[j * 16 + q] = a.m[i * 16 + q]; for (let q = 0; q < 3; q++) t[j * 3 + q] = a.c[i * 3 + q];
         const o = i * 16, s = Math.hypot(a.m[o], a.m[o + 1], a.m[o + 2]), sy = Math.hypot(a.m[o + 4], a.m[o + 5], a.m[o + 6]), h = k.h * sy, x = a.m[o + 12], y = a.m[o + 13], z = a.m[o + 14];
-        w[j * 6] = x; w[j * 6 + 1] = y + h * 0.5; w[j * 6 + 2] = z; w[j * 6 + 3] = Math.hypot(h * 0.5, k.reach * s) + 0.2; w[j * 6 + 4] = s; w[j * 6 + 5] = sy; lo = Math.min(lo, y); hi = Math.max(hi, y + h);
+        w[j * WS] = x; w[j * WS + 1] = y + h * 0.5; w[j * WS + 2] = z; w[j * WS + 3] = Math.hypot(h * 0.5, k.reach * s) + 0.2; w[j * WS + 4] = s; w[j * WS + 5] = sy; w[j * WS + 6] = (Math.abs(a.m[o]) * 7.13 + Math.abs(a.m[o + 2]) * 11.71) % 1; lo = Math.min(lo, y); hi = Math.max(hi, y + h);
       });
       c.packed.push({ k, n, m, t, w });
     });
     c.items = null; if (lo > hi) lo = hi = 0; c.cy = (lo + hi) / 2; c.rad = Math.hypot(CH * 0.72, (hi - lo) / 2) + 5;
+  }
+  // the pictures of one patch's trees and shrubs. Beyond the grown patches there is a wide ring of patches that are only this: the very same plants you
+  // will walk up to later, so nothing changes places on the way
+  cards(c) {
+    let n = 0; for (const g of c.packed) if (g.k.cell >= 0) n += g.n; const A = new Float32Array(n * 4), B = new Float32Array(n * 4), C = new Float32Array(n * 3); let q = 0;
+    for (const g of c.packed) if (g.k.cell >= 0) for (let i = 0; i < g.n; i++) this.card(g, i, A, B, C, q++);
+    return { cx: c.cx, cz: c.cz, A, B, C, n };
+  }
+  card(g, i, A, B, C, q) {
+    const k = g.k, D2 = this.bake.dims[k.cell], w = g.w, o = i * WS, m = g.m, e = i * 16, a = q * 4;
+    A[a] = w[o]; A[a + 1] = m[e + 13]; A[a + 2] = w[o + 2]; A[a + 3] = Math.atan2(-m[e + 2], m[e]); B[a] = D2[0] * w[o + 4]; B[a + 1] = D2[1] * w[o + 5]; B[a + 2] = k.cell; B[a + 3] = k.far[k.lods.length - 1]; C[q * 3] = g.t[i * 3]; C[q * 3 + 1] = g.t[i * 3 + 1]; C[q * 3 + 2] = g.t[i * 3 + 2];
+  }
+  setOuter() {
+    this.outDirty = false; const G = this.impOut.geometry, cap = this.impOut.userData.cap, [a, b, c] = ['iA', 'iB', 'iC'].map((k) => G.attributes[k]); let n = 0;
+    for (const o of this.outer.values()) { const k = Math.min(o.n, cap - n); if (k <= 0) continue; a.array.set(k < o.n ? o.A.subarray(0, k * 4) : o.A, n * 4); b.array.set(k < o.n ? o.B.subarray(0, k * 4) : o.B, n * 4); c.array.set(k < o.n ? o.C.subarray(0, k * 3) : o.C, n * 3); n += k; }
+    G.instanceCount = n; for (const x of [a, b, c]) { x.clearUpdateRanges(); x.addUpdateRange(0, n * x.itemSize); x.needsUpdate = true; }
   }
   compose() { this.camKey = null; this.shKey = null; }
 
@@ -549,26 +580,21 @@ export class World {
     this.camKey = { x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, fov, a: cam.aspect };
     CC.fov = Math.min(150, fov + 9); CC.aspect = cam.aspect * 1.06; CC.near = 0.1; CC.far = 400; CC.updateProjectionMatrix(); CC.position.copy(p); CC.quaternion.copy(q); CC.updateMatrixWorld(); CC.matrixWorldInverse.copy(CC.matrixWorld).invert();
     FR.setFromProjectionMatrix(M4.multiplyMatrices(CC.projectionMatrix, CC.matrixWorldInverse));
-    const pl = FR.planes, LK = this.q.lod, gmax = this.q.ground + 1, iA = this.impNear.geometry.attributes.iA.array, iB = this.impNear.geometry.attributes.iB.array, iC = this.impNear.geometry.attributes.iC.array, icap = this.impNear.userData.cap; let ni = 0;
+    const pl = FR.planes, LK = this.q.lod, gR = uGndR.value, eR = uEdgeR.value, iA = this.impNear.geometry.attributes.iA.array, iB = this.impNear.geometry.attributes.iB.array, iC = this.impNear.geometry.attributes.iC.array, icap = this.impNear.userData.cap; let ni = 0;
     for (const k of this.kinds) for (const l of k.lods) l.n = 0;
     const list = []; for (const c of this.chunks.values()) { SP.center.set((c.cx + 0.5) * CH, c.cy, (c.cz + 0.5) * CH); SP.radius = c.rad; if (FR.intersectsSphere(SP)) list.push([(SP.center.x - p.x) ** 2 + (SP.center.z - p.z) ** 2, c]); }
     list.sort((a, b) => a[0] - b[0]);                                            // near first: early depth rejection saves the most work
     for (const [d2, c] of list) for (const g of c.packed) {
-      const k = g.k, far = k.far, L = k.lods.length, w = g.w, max = k.cover ? gmax : k.cell >= 0 || k.sub >= 0 ? 1e9 : far[L - 1] * LK + 2;
+      const k = g.k, far = k.far, L = k.lods.length, w = g.w, F = far[L - 1] * LK, last = k.cell >= 0 ? 1e9 : Math.min(F, k.cover ? gR : eR), max = last + 1;
       if (d2 > (max + CH) ** 2) continue;
-      for (let i = 0, o = 0; i < g.n; i++, o += 6) {
-        const x = w[o], y = w[o + 1], z = w[o + 2], r = w[o + 3], d = Math.hypot(x - p.x, z - p.z); if (d > max) continue;
+      for (let i = 0, o = 0; i < g.n; i++, o += WS) {
+        const x = w[o], y = w[o + 1], z = w[o + 2], r = w[o + 3], d = Math.hypot(x - p.x, z - p.z); if (d > max || (last < 1e9 && d > last * (k.cover ? 0.4 + 0.6 * w[o + 6] : 0.6 + 0.4 * w[o + 6]) + 0.8)) continue;
         let out = false; for (let j = 0; j < 5; j++) { const P = pl[j]; if (P.normal.x * x + P.normal.y * y + P.normal.z * z + P.constant < -r) { out = true; break; } } if (out) continue;
         for (let l = 0; l < L; l++) {                                            // both levels are drawn while one melts into the other
           if (l && d < far[l - 1] * LK - 2.3) break; if (d > far[l] * LK + 2.3) continue;
           put(k.lods[l], g, i);
         }
-        if (k.sub >= 0 && d > far[L - 1] * LK - 2.3 && ni < icap) {
-          const q4 = ni * 4, m = g.m, e = i * 16, sh = 0.62; iA[q4] = x; iA[q4 + 1] = m[e + 13] - 0.35 * w[o + 5]; iA[q4 + 2] = z; iA[q4 + 3] = Math.atan2(-m[e + 2], m[e]); iB[q4] = k.reach * 2.5 * w[o + 4]; iB[q4 + 1] = (k.h * 1.1 + 0.35) * w[o + 5]; iB[q4 + 2] = k.sub; iB[q4 + 3] = 0; iC[ni * 3] = g.t[i * 3] * sh * 1.1; iC[ni * 3 + 1] = g.t[i * 3 + 1] * sh; iC[ni * 3 + 2] = g.t[i * 3 + 2] * sh; ni++;
-        }
-        if (k.cell >= 0 && d > far[L - 1] * LK - 2.3 && ni < icap) {
-          const D2 = this.bake.dims[k.cell], q4 = ni * 4, m = g.m, e = i * 16; iA[q4] = x; iA[q4 + 1] = m[e + 13]; iA[q4 + 2] = z; iA[q4 + 3] = Math.atan2(-m[e + 2], m[e]); iB[q4] = D2[0] * w[o + 4]; iB[q4 + 1] = D2[1] * w[o + 5]; iB[q4 + 2] = k.cell; iB[q4 + 3] = 0; iC[ni * 3] = g.t[i * 3]; iC[ni * 3 + 1] = g.t[i * 3 + 1]; iC[ni * 3 + 2] = g.t[i * 3 + 2]; ni++;
-        }
+        if (k.cell >= 0 && d > F * 0.84 - 1.2 && ni < icap) this.card(g, i, iA, iB, iC, ni++);
       }
     }
     for (const k of this.kinds) for (const l of k.lods) flush(l);
@@ -580,54 +606,46 @@ export class World {
     const R = (this.q.shadowExt || 32) + 5, low = this.q.det === 0, near = low ? 0 : 14 * this.q.lod;
     for (const k of this.kinds) if (k.sh) k.sh.n = 0;
     for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > R + CH || Math.abs((c.cz + 0.5) * CH - z) > R + CH) continue;
-      for (const g of c.packed) { if (!g.k.sh) continue; const lim = g.k.cover ? near : R + 4; if (!lim) continue; for (let i = 0; i < g.n; i++) if (Math.hypot(g.w[i * 6] - x, g.w[i * 6 + 2] - z) < lim + (g.k.cover ? 0 : g.w[i * 6 + 3] * 0.5)) put(g.k.sh, g, i); } }
+      for (const g of c.packed) { if (!g.k.sh) continue; const lim = g.k.cover ? near : R + 4; if (!lim) continue; for (let i = 0; i < g.n; i++) if (Math.hypot(g.w[i * WS] - x, g.w[i * WS + 2] - z) < lim + (g.k.cover ? 0 : g.w[i * WS + 3] * 0.5)) put(g.k.sh, g, i); } }
     for (const k of this.kinds) if (k.sh) { flush(k.sh); for (const m of k.sh.meshes) { m.userData.n = m.count; if (m.userData.broad && this.leafShade === false) m.visible = false; m.count = 0; } }
   }
   shadowPass(on) { for (const k of this.kinds) if (k.sh) for (const m of k.sh.meshes) m.visible = on && m.userData.n > 0 && !(m.userData.broad && this.leafShade === false); }
 
-  buildMid(px, pz) { meshing = true; try { this.buildMid0(px, pz); } finally { meshing = false; } }
-  buildMid0(px, pz) {
-    const cx = Math.round(px / 120) * 120, cz = Math.round(pz / 120) * 120, n = this.nb, g = this.mid.geometry;
-    const P = g.attributes.position.array, C = g.attributes.color.array, F = g.attributes.aForest.array, info = {};
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i, x = cx - HALF_B + i * CELL_B, z = cz - HALF_B + j * CELL_B, h = groundH(x, z, info);
-      P[k * 3] = x; P[k * 3 + 1] = h; P[k * 3 + 2] = z;
-      const isle = sandy(this.playerMile); let { c, f } = farColor(COL, x, z, isle); if (info.sd < -4 || (f < -1 && info.w > h)) { P[k * 3 + 1] = info.w; f = -2; isle ? c.setRGB(0.012, 0.13, 0.15) : c.setRGB(0.018, 0.036, 0.04); } else if (f < -1) { f = 0; c.setRGB(0.12, 0.14, 0.05); } else if (isle && info.d < 170) { c.setRGB(0.62, 0.6, 0.54); f = 0; }
-      C[k * 3] = c.r; C[k * 3 + 1] = c.g; C[k * 3 + 2] = c.b; F[k] = f < -1 ? f : f * 0.8;
+  // ---- the wider land is rebuilt a slice at a time in spare arrays and swapped in whole, so walking never stutters ----
+  *midJob(px, pz) {
+    const cx = Math.round(px / 120) * 120, cz = Math.round(pz / 120) * 120, n = this.nb, info = {}, P = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3), F = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) {
+      meshing = true;
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i, x = cx - HALF_B + i * CELL_B, z = cz - HALF_B + j * CELL_B, h = groundH(x, z, info); P[k * 3] = x; P[k * 3 + 1] = h; P[k * 3 + 2] = z;
+        const isle = sandy(this.playerMile); let { c, f } = farColor(COL, x, z, isle); if (info.sd < -4 || (f < -1 && info.w > h)) { P[k * 3 + 1] = info.w; f = -2; isle ? c.setRGB(0.012, 0.13, 0.15) : c.setRGB(0.018, 0.036, 0.04); } else if (f < -1) { f = 0; c.setRGB(0.12, 0.14, 0.05); } else if (isle && info.d < 170) { c.setRGB(0.62, 0.6, 0.54); f = 0; } C[k * 3] = c.r; C[k * 3 + 1] = c.g; C[k * 3 + 2] = c.b; F[k] = f < -1 ? f : f * 0.8;
+      }
+      meshing = false; if (j % 3 === 2) yield;
     }
-    gridNormals(g, n);
-    for (const a of Object.values(g.attributes)) a.needsUpdate = true;
-    this.midC = [cx, cz];
-    uHoleB.value.set(cx - HALF_B, cz - HALF_B, cx + HALF_B, cz + HALF_B);
-    this.buildImpostors(cx, cz);
+    const imp = this.impostorList(cx, cz); let r; while (!(r = imp.next()).done) yield;
+    const g = this.mid.geometry; g.attributes.position.array.set(P); g.attributes.color.array.set(C); g.attributes.aForest.array.set(F); gridNormals(g, n); for (const a of Object.values(g.attributes)) a.needsUpdate = true;
+    this.midC = [cx, cz]; uHoleB.value.set(cx - HALF_B, cz - HALF_B, cx + HALF_B, cz + HALF_B); this.setImpostors(r.value);
   }
-
-  buildImpostors(cx, cz) {
-    const S = 11.5 / Math.sqrt(this.q.imp), half = this.q.impR, G = this.imp.geometry, A = G.attributes.iA.array, B = G.attributes.iB.array, C = G.attributes.iC.array, cap = this.imp.userData.cap, info = {}, reg = regionOf(this.playerMile), FC = {};
-    let n = 0; const list = [];
-    const i0 = Math.floor((cx - half) / S), i1 = Math.floor((cx + half) / S), j0 = Math.floor((cz - half) / S), j1 = Math.floor((cz + half) / S);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const x = (i + hash2(i, j)) * S, z = (j + hash2(j, i + 7)) * S, d2 = (x - cx) ** 2 + (z - cz) ** 2;
-      if (d2 > half * half || (d2 > 360 * 360 && hash2(i + 3, j + 9) < 0.35)) continue;       // thinner far out, where crowns overlap anyway
-      list.push([d2, x, z, i, j]);
-    }
+  setImpostors({ A, B, C, n }) { const G = this.imp.geometry; for (const [k, v, w] of [['iA', A, 4], ['iB', B, 4], ['iC', C, 3]]) { const a = G.attributes[k]; a.array.set(v.subarray(0, n * w)); a.clearUpdateRanges(); a.addUpdateRange(0, n * w); a.needsUpdate = true; } G.instanceCount = n; }
+  // run what is waiting: a few milliseconds a frame, or all of it when there is nothing to show yet
+  work(ms) { const t = performance.now(), j = this.job; if (!j) return; do { if (j.next().done) { this.job = null; return; } } while (ms === 0 || performance.now() - t < ms); }
+  // the far tree line: the very same trees as the grown ones
+  *impostorList(cx, cz) {
+    const half = this.q.impR, cap = this.imp.userData.cap, A = new Float32Array(cap * 4), B = new Float32Array(cap * 4), C = new Float32Array(cap * 3), info = {}, taken = new Set(); let n = 0, work = 0; const list = [];
+    const i0 = Math.floor((cx - half) / WILD), i1 = Math.floor((cx + half) / WILD), j0 = Math.floor((cz - half) / WILD), j1 = Math.floor((cz + half) / WILD);
+    for (let j = j0; j <= j1; j++) { for (let i = i0; i <= i1; i++) { const x = (i + 0.5) * WILD, z = (j + 0.5) * WILD, d2 = (x - cx) ** 2 + (z - cz) ** 2, far = Math.max(1, Math.sqrt(d2) - 175); if (d2 <= half * half && far <= thinAt(hash2(i + 8, j + 1))) list.push([d2, i, j, far]); } if (j % 12 === 0) yield; }
     list.sort((a, b) => a[0] - b[0]);
-    for (const [d2, x, z, i, j] of list) {
-      if (n >= cap) break;
-      const hb = habXZ(x, z), F = FC[hb] ||= (() => { const t = flora(hb, reg).t.filter(([q]) => this.kindOf[q][0].cell >= 0), sum = t.reduce((a, q) => a + q[1], 0); return { t, sum, p: Math.min(1, sum * 2.6) }; })(); if (!F.sum || hash2(i + 9, j + 4) > F.p) continue;
-      const h = groundH(x, z, info); if (this.openedByVista(x, z, 9)) continue; if (info.d < (dikeAt(this.playerMile, info.k) ? 48 : 14) || info.sd < 2 || sandy(this.playerMile) || onPad(x, z, 4)) continue;
-      let r = hash2(i + 13, j + 5) * F.sum, nm = F.t[0][0]; for (const [q, w] of F.t) { nm = q; if ((r -= w) <= 0) break; } const ks = this.kindOf[nm], k = ks[hash2(i + 1, j + 8) * ks.length | 0], D2 = this.bake.dims[k.cell];
-      const s = (0.78 + hash2(i + 5, j) * 0.5) * (1 + Math.min(0.35, Math.sqrt(d2) / 2600)), t = 0.82 + hash2(i + 2, j + 2) * 0.34, tw = SPTINT[k.name] || [1, 1, 1], wm = 0.92 + 0.2 * noise2(x * 0.02 + 5, z * 0.02), slim = /pine|palm|sabal|cypress|leaf/.test(nm) ? 1.12 : 1.36;
-      A[n * 4] = x; A[n * 4 + 1] = h - 0.5; A[n * 4 + 2] = z; A[n * 4 + 3] = hash2(i, j + 11) * 6.283; B[n * 4] = D2[0] * s * slim; B[n * 4 + 1] = D2[1] * s * 0.94; B[n * 4 + 2] = k.cell; B[n * 4 + 3] = 1;
-      C[n * 3] = t * tw[0] * wm; C[n * 3 + 1] = t * tw[1]; C[n * 3 + 2] = t * tw[2]; n++;
+    for (const [, i, j, far] of list) {
+      if (n >= cap - 2500) break; if (++work % 200 === 0) yield; const t = this.treeAt(i, j, info, taken, far); if (!t) continue; const ks = this.kindOf[t.n], v = ks[hash2(Math.round(t.x * 13), Math.round(t.z * 13)) * ks.length | 0], D2 = this.bake.dims[v.cell]; if (v.cell < 0) continue;
+      A[n * 4] = t.x; A[n * 4 + 1] = t.h - 0.35; A[n * 4 + 2] = t.z; A[n * 4 + 3] = Math.atan2(Math.sin(t.yaw), Math.cos(t.yaw)); B[n * 4] = D2[0] * t.s; B[n * 4 + 1] = D2[1] * t.s + 0.3; B[n * 4 + 2] = v.cell; B[n * 4 + 3] = -Math.min(8000, thinAt(t.rho)); C[n * 3] = t.tint[0]; C[n * 3 + 1] = t.tint[1]; C[n * 3 + 2] = t.tint[2]; n++;
     }
     // thickets under and between the distant trees
-    const sub = this.kindOf.scruboak?.[0]?.sub, S2 = 5.2 / Math.sqrt(this.q.imp), R2 = Math.min(half, 340); if (sub >= 0) for (let j = Math.floor((cz - R2) / S2); j <= (cz + R2) / S2 && n < cap; j++) for (let i = Math.floor((cx - R2) / S2); i <= (cx + R2) / S2 && n < cap; i++) {
+    const sub = this.kindOf.scruboak?.[0]?.cell ?? -1, S2 = 5.2 / Math.sqrt(this.q.imp), R2 = Math.min(half, 340); if (sub >= 0) for (let j = Math.floor((cz - R2) / S2); j <= (cz + R2) / S2 && n < cap; j++) for (let i = Math.floor((cx - R2) / S2); i <= (cx + R2) / S2 && n < cap; i++) {
       const x = (i + hash2(i + 21, j)) * S2, z = (j + hash2(j + 21, i)) * S2, d2 = (x - cx) ** 2 + (z - cz) ** 2; if (d2 > R2 * R2) continue; const hb = habXZ(x, z), p = SHRUBBY[hb]; if (!p || hash2(i + 4, j + 17) > p) continue;
-      const h = groundH(x, z, info); if (info.d < 14 || info.sd < 2 || onPad(x, z, 3)) continue; const s = 0.8 + hash2(i + 6, j + 1) * 0.9, t = 0.5 + hash2(i + 8, j + 2) * 0.22;
-      A[n * 4] = x; A[n * 4 + 1] = h - 0.4; A[n * 4 + 2] = z; A[n * 4 + 3] = hash2(i, j + 31) * 6.283; B[n * 4] = 3.6 * s; B[n * 4 + 1] = 2.1 * s + 0.4; B[n * 4 + 2] = sub; B[n * 4 + 3] = 1; C[n * 3] = t * 1.12; C[n * 3 + 1] = t; C[n * 3 + 2] = t * 0.85; n++;
+      if (++work % 300 === 0) yield; const h = groundH(x, z, info); if (info.d < 14 || info.sd < 2 || onPad(x, z, 3)) continue; const s = 0.8 + hash2(i + 6, j + 1) * 0.9, t = 0.84 + hash2(i + 8, j + 2) * 0.26;
+      A[n * 4] = x; A[n * 4 + 1] = h - 0.4; A[n * 4 + 2] = z; A[n * 4 + 3] = hash2(i, j + 31) * 6.283; B[n * 4] = 3.2 * s; B[n * 4 + 1] = 2.1 * s + 0.4; B[n * 4 + 2] = sub; B[n * 4 + 3] = -8000; C[n * 3] = t * 1.12; C[n * 3 + 1] = t; C[n * 3 + 2] = t * 0.85; n++;
     }
-    G.instanceCount = n; for (const a of ['iA', 'iB', 'iC']) G.attributes[a].needsUpdate = true;
+    return { A, B, C, n };
   }
 
   buildFar(px, pz) {
@@ -651,24 +669,32 @@ export class World {
   update(px, pz, s, budget = 1) {
     this.playerMile = s / D.MI;
     if (needsPathIndex(s)) { buildPathIndex(s); this.setVistas(s); }
-    const R = this.q.r, k = Math.ceil(R / CH), pcx = Math.floor(px / CH), pcz = Math.floor(pz / CH);
-    const want = [];
-    for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) {
-      const cx = pcx + i, cz = pcz + j, id = cx + ',' + cz;
-      if (!this.chunks.has(id)) want.push([i * i + j * j, id, cx, cz]);
+    const R = this.q.r, k = Math.ceil(R / CH), ko = k + OUT, pcx = Math.floor(px / CH), pcz = Math.floor(pz / CH), all = budget >= 25;
+    const want = [], out = [];
+    for (let j = -ko; j <= ko; j++) for (let i = -ko; i <= ko; i++) {
+      const cx = pcx + i, cz = pcz + j, id = cx + ',' + cz, r = Math.max(Math.abs(i), Math.abs(j));
+      if (r <= k) { if (!this.chunks.has(id)) want.push([i * i + j * j, id, cx, cz]); continue; }
+      const o = this.outer.get(id); if (!this.chunks.has(id) && (!o || o.stale)) out.push([i * i + j * j, id, cx, cz]);
     }
     want.sort((a, b) => a[0] - b[0]);
-    for (const [, id, cx, cz] of want.slice(0, budget)) { this.chunks.set(id, this.buildChunk(cx, cz)); this.dirty = true; }
-    for (const [id, c] of this.chunks) if (Math.abs(c.cx - pcx) > k + 1 || Math.abs(c.cz - pcz) > k + 1) { this.drop(c); this.chunks.delete(id); this.dirty = true; }
+    const calm = !all && want.length && want[0][0] > 4;                    // only the outer edge is missing: one patch every other frame, the pictures of it are there already
+    for (const [, id, cx, cz] of want.slice(0, calm ? ((this.beat = !this.beat) ? 1 : 0) : budget)) { this.chunks.set(id, this.buildChunk(cx, cz)); this.dirty = true; if (this.outer.delete(id)) this.outDirty = true; }
+    // the wide ring fills in between, one patch every other frame: there is time, it starts long before anyone gets there
+    if (out.length && (all || (!want.length && (this.tick = !this.tick)))) { out.sort((a, b) => a[0] - b[0]); for (const [, id, cx, cz] of out.slice(0, all ? 1e9 : 1)) this.outer.set(id, this.buildOuter(cx, cz)); this.outDirty = true; }
+    for (const [id, c] of this.chunks) if (Math.abs(c.cx - pcx) > k + 1 || Math.abs(c.cz - pcz) > k + 1) { this.outer.set(id, this.cards(c)); this.outDirty = true; this.drop(c); this.chunks.delete(id); this.dirty = true; }
+    for (const [id, c] of this.outer) if (Math.abs(c.cx - pcx) > ko + 1 || Math.abs(c.cz - pcz) > ko + 1) { this.outer.delete(id); this.outDirty = true; }
+    if (this.outDirty) this.setOuter();
     // the hole in the mid terrain = the block of detail chunks that is complete
     let r = 0;
     ring: for (; r <= k; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (!this.chunks.has((pcx + i) + ',' + (pcz + j))) { break ring; }
     r--;
     if (r >= 1) uHole.value.set((pcx - r) * CH, (pcz - r) * CH, (pcx + r + 1) * CH, (pcz + r + 1) * CH); else uHole.value.set(0, 0, 0, 0);
-    uImp.value = Math.max(20, r * CH + 6);
+    // how far the real plants reach: fixed numbers, so nothing at the edge ever moves in and out while patches are still being made
+    uEdgeR.value = k * CH - 3; { let near = ko * CH; if (out.length) for (const [, , cx, cz] of out) near = Math.min(near, Math.max(Math.abs((cx + 0.5) * CH - px), Math.abs((cz + 0.5) * CH - pz)) - CH / 2); near = Math.max(k * CH, near) - 4; uImp.value = all || near < uImp.value - 60 ? near : uImp.value + clampN(near - uImp.value, -1.5, 0.5); }
     let did = want.length > 0;
-    if (!this.midC || Math.hypot(px - this.midC[0], pz - this.midC[1]) > 170) { this.buildMid(px, pz); did = true; }
-    else if (!this.farC || Math.hypot(px - this.farC[0], pz - this.farC[1]) > 800) { this.buildFar(px, pz); did = true; }
+    if (this.jobId !== D.frame.id) { this.jobId = D.frame.id; this.job = null; } if (!this.midC) { this.job = this.midJob(px, pz); this.work(0); did = true; } else if (!this.job && Math.hypot(px - this.midC[0], pz - this.midC[1]) > 170) this.job = this.midJob(px, pz);
+    this.work(want.length ? 2 : 4);
+    if (!this.farC || Math.hypot(px - this.farC[0], pz - this.farC[1]) > 800) { this.buildFar(px, pz); did = true; }
     if (!this.farC) this.buildFar(px, pz);
     uGndR.value = this.q.ground;
     uNorth.value = 0.35;
