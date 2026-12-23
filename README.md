@@ -61,3 +61,6 @@ Florida Trail Association and USDA Forest Service (route, campsites, gateway com
 USGS elevation through the public terrain tiles · US Census TIGER (roads, rails, streams) and boundaries (us-atlas) · National Park Service (termini) ·
 fastestknowntime.com (records) · [MakeHuman](http://www.makehumancommunity.org/) bodies (CC0) · ambientCG and Poly Haven surfaces (CC0) · freesound.org nature recordings
 (CC0, listed in `assets/snd/credits.json`; the alligator bellow is synthesised) · OpenStreetMap contributors (roads and buildings near crossings, loaded live).
+
+## Hair, clothes and skins
+Made by members of the [MakeHuman community](http://www.makehumancommunity.org/) and shared under CC0 or CC-BY. Who made what: [CREDITS-PEOPLE.md](CREDITS-PEOPLE.md), and in the character creator.
