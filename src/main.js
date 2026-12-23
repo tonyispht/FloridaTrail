@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as D from './data.js';
+import { trailMenu, markDone } from './trails.js';
 import { ATM, SEE, makeSky, makeLights, applyTime, tuneShadow } from './sky.js';
 import { World, buildPathIndex, groundH, waterAt, flood, nearest, pads, QUALITY, uOpen } from './world.js';
 import { biomeAt, BIOME_NAME, OPEN, WET } from './biome.js';
@@ -1152,7 +1153,7 @@ function finish() {
   setWalking(false); mode = 'finish';
   track('finish', { days: trail.day(), mode: S.mode, type: S.type || 'hiker', route: S.route }); boardPost(true);
   const where = dir() > 0 ? 'Fort Pickens' : 'Oasis, Big Cypress';
-  trail.note(`${S.name || 'I'} reached ${where}. 1,111.9 miles.`);
+  trail.note(`${S.name || 'I'} reached ${where}. 1,111.9 miles.`);  if (S.hiked / D.MI > 1000) markDone('ft', S.name || 'A hiker');
   const fktBlock = S.type === 'fkt' ? (() => { const h = fktHours(), d = h / 24; return `<p><b>FKT time: ${fmtDH(h)}</b>${S.mode === 'peaceful' ? ' (peaceful mode)' : ''}</p><p>${d < REC_SUP ? 'That beats the supported record of 19d 12h 13m (Deanna Doane, 2025).' : d < REC_UNS ? 'The supported record is 19d 12h 13m (Deanna Doane, 2025). You beat the self-supported time of 31d 4h 38m (Miranda Pridgen, 2023).' : 'The records are 19d 12h 13m supported and 31d 4h 38m self-supported.'}</p>`; })() : '';
   $('statsBox').innerHTML = `<h2>🐚 ${where}. You made it, ${S.name || 'hiker'}.</h2><p>1,111.9 miles, day ${trail.day()} on the trail.</p>${trail.moments.finale(where).map((l) => `<p>${esc(l)}</p>`).join('')}${(S.yellow || 0) > 0.5 ? `<p>Well… ${(S.hiked / D.MI).toFixed(0)} of them on foot. ${S.yellow.toFixed(0)} miles went by ${S.aqua > 0.5 ? 'car and canoe' : 'car'}. The purists by the plaque politely say nothing. Hike your own hike.</p>` : ''}<img id="finCard" alt="Your finish card" style="min-height:120px"><div class="choices"><button data-card="share">📤 Share my finish card</button><button data-card="save">⬇️ Save the image</button>${BACKEND ? '<button data-board>🏆 See the leaderboard</button>' : ''}</div>` + fktBlock + statsHTML(S, mile(), cfg.hpd, SHELTERS.length, trail.prog()) + '<div class="choices"><a class="coffee" href="https://buymeacoffee.com/Tonyispht" target="_blank" rel="noopener">☕ Buy me a coffee</a><button data-close>Take in the view</button></div>';
   show('statsBox');
@@ -1340,7 +1341,7 @@ $('time').oninput = (e) => { S.hour = +e.target.value; $('clockLabel').textConte
 $('packBtn').onclick = () => { closeAll(); trail.packSheet(); };
 $('photoBtn').onclick = () => (Gear.canShoot(S) ? trail.snapshot() : toast('No camera in your pack', 'add a phone or camera from 🎒', 4));
 $('journalBtn').onclick = () => { closeAll(); trail.journal(); };
-$('boardBtn').onclick = openLeaderboard; if (!BACKEND) $('boardBtn').remove();
+$('boardBtn').onclick = openLeaderboard; $('trailsBtn').onclick = $('trailsMenu').onclick = () => { closeAll(); trailMenu({ here: 'ft', save: () => { if (started) save(); } }); }; if (!BACKEND) $('boardBtn').remove();
 $('planBtn').onclick = () => { closeAll(); trail.planner(); };
 $('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? '🔊 Sound: on' : '🔇 Sound: off'; };
 function toggleFull() {

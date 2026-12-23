@@ -6,6 +6,8 @@ walk all 1,111.9 miles to Fort Pickens, on the white sand of the Gulf. It is the
 
 **Play:** https://tonyispht.github.io/FloridaTrail/ (GitHub Pages must be on: Settings, Pages, branch `main`, folder `/ (root)`).
 
+**Choose your trail:** a button on the title screen (and in the ☰ menu) switches between the [Appalachian Trail](https://tonyispht.github.io/AppalachianTrail/), [Pacific Crest Trail](https://tonyispht.github.io/PCT/), [Continental Divide Trail](https://tonyispht.github.io/CDT/) and [Florida Trail](https://tonyispht.github.io/FloridaTrail/). Each trail keeps its own hike.
+
 ## What is real
 
 - **The route:** the Florida Trail Association's own mapped line, on the shortest official corridors: Big Cypress, the west side of
