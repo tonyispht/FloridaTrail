@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import * as B from './beast.js';
 import { DOGS } from './dog.js';
 import { small } from './small.js';
+import { Bird } from './birds.js';
 import { SURF } from './surf.js';
 import { gator, gatorLegs, armadillo, tortoise } from './fauna.js';
 
@@ -34,7 +35,12 @@ cold('rattler', 'Eastern diamondback', '🐍', 'snake', 0.22, 0.68, ['arattle', 
 cold('bullfrog', 'Bullfrog', '🐸', 'cold', 0.13, 0.36, ['abull', 1, 1], FR); cold('treefrog', 'Green treefrog', '🐸', 'cold', 0.09, 0.3, ['atfrog', 1, 0.8], { ...FR, howl: 1.2 }); cold('toad', 'Toad', '🐸', 'cold', 0.1, 0.3, ['atoad', 1, 0.7], { ...FR, howl: 2.6 });
 cold('anole', 'Green anole', '🦎', 'cold', 0.07, 0.28, ['arustle', 1.35, 0.45], LZ); cold('fencelizard', 'Fence lizard', '🦎', 'cold', 0.09, 0.32, ['arustle', 1.1, 0.5], LZ); cold('skink', 'Blue-tailed skink', '🦎', 'cold', 0.08, 0.3, ['arustle', 1.25, 0.5], LZ); cold('redskink', 'Red-headed skink', '🦎', 'cold', 0.1, 0.34, ['arustle', 1, 0.55], LZ);
 for (const [k, D] of Object.entries(DOGS)) W[k] = { n: `${D.name} (${D.desc})`, e: D.cat ? '🐈' : '🐕', make: () => B.pet(k, D), h: (D.cat ? 0.35 : 0.8) * D.size, far: D.cat ? 0.7 : 0.95, poses: ['sit', 'lie', 'eat'], snd: D.cat ? ['acat', k === 'midnight' ? 1.12 : 1, 0.6] : D.size < 0.92 ? ['asmalldog', 1, 0.7] : ['adog', 1, 0.9], pet: true };
-export const KINDS = W, POSES = ['stand', 'sit', 'lie', 'eat', 'rear'], ACTS = ['call', 'shake', 'jump', 'wag'];
+// birds: they can fly (flight.js). h: where the camera looks; howl: how long the call lasts
+const bird = (kind, n, e, h, far, snd, howl, o = {}) => { W[kind] = { n, e, g: 'bird', make: () => new Bird(kind), h, far, poses: ['sit', 'eat', 'rear'], snd, howl, say: { rear: ['🪽', 'Spread your wings'], sit: ['😌', 'Rest'] }, ...o }; };
+bird('eagle', 'Bald eagle', '🦅', 0.62, 0.95, ['aeagle', 1, 0.8], 2); bird('golden', 'Golden eagle', '🦅', 0.62, 0.95, ['aeagle', 0.82, 0.75], 2.2); bird('redtail', 'Red-tailed hawk', '🦅', 0.46, 0.72, ['aredtail', 1, 0.8], 2.2); bird('peregrine', 'Peregrine falcon', '🦅', 0.38, 0.62, ['aperegrine', 1, 0.7], 2); bird('vulture', 'Turkey vulture', '🦅', 0.45, 0.85, ['ahiss', 0.8, 0.7], 1.5);
+bird('barred', 'Barred owl', '🦉', 0.46, 0.7, ['barredowl', 1, 1], 4, { owl: 1 }); bird('greathorn', 'Great horned owl', '🦉', 0.5, 0.75, ['agreathorn', 1, 0.9], 3.4, { owl: 1 }); bird('barnowl', 'Barn owl', '🦉', 0.38, 0.62, ['abarnowl', 1, 0.6], 1.6, { owl: 1 });
+bird('raven', 'Raven', '🐦‍⬛', 0.36, 0.66, ['raven', 1, 0.9], 2.4); bird('bluejay', 'Blue jay', '🐦', 0.16, 0.4, ['bluejay', 1, 0.8], 1.6); bird('cardinal', 'Cardinal', '🐦', 0.14, 0.38, ['acardinal', 1, 0.6], 2);
+export const KINDS = W, POSES = ['stand', 'sit', 'lie', 'eat', 'rear', 'fly', 'soar', 'perch'], ACTS = ['call', 'shake', 'jump', 'wag'];
 
 export class Critter {
   constructor(kind, look = '') { this.kind = W[kind] ? kind : 'bear'; this.k = W[this.kind]; this.beast = this.k.make(look); this.group = new THREE.Group(); this.group.add(this.beast.group); this.t = Math.random() * 9; this.a = {}; this.pose = 'stand'; this.h = this.k.h; this.scale = this.beast.group.scale.x; this.pitch = 0; this.beast.update(0.01, {}, 5); }
@@ -42,11 +48,11 @@ export class Critter {
   // place it: feet on the ground, body tilted with the slope
   put(x, z, yaw, ground) {
     const lift = this.beast.snake ? 0.004 : this.h < 0.15 ? 0.02 : this.k.float ?? this.h * 0.5, W = SURF.at?.(x, z), wy = W?.y, groundH = W && W.depth > lift + 0.03 ? (X, Z) => { const q = SURF.at(X, Z); return q.depth > lift ? Math.max(ground(X, Z), q.y - lift) : ground(X, Z); } : ground; this.beast.swim = groundH !== ground;
-    this.beast.groundH = groundH; const L = this.beast.snake ? 0.3 : Math.max(this.h < 0.3 ? 0.12 : 0.3, this.h * 0.45), fx = Math.sin(yaw) * L, fz = Math.cos(yaw) * L, to = Math.atan2(groundH(x - fx, z - fz) - groundH(x + fx, z + fz), 2 * L); this.pitch += (to - this.pitch) * 0.25; this.group.position.set(x, groundH(x, z), z); this.group.rotation.set(this.beast.snake ? 0 : this.pitch * (this.pose === 'rear' && this.h > 0.12 ? 0.2 : 1), yaw, 0, 'YXZ'); }
+    this.beast.groundH = groundH; if (this.beast.bird) { this.pitch = 0; this.group.position.set(x, this.fly ? this.fly.y : groundH(x, z), z); this.group.rotation.set(0, yaw, 0, 'YXZ'); return; } const L = this.beast.snake ? 0.3 : Math.max(this.h < 0.3 ? 0.12 : 0.3, this.h * 0.45), fx = Math.sin(yaw) * L, fz = Math.cos(yaw) * L, to = Math.atan2(groundH(x - fx, z - fz) - groundH(x + fx, z + fz), 2 * L); this.pitch += (to - this.pitch) * 0.25; this.group.position.set(x, groundH(x, z), z); this.group.rotation.set(this.beast.snake ? 0 : this.pitch * (this.pose === 'rear' && this.h > 0.12 ? 0.2 : 1), yaw, 0, 'YXZ'); }
   update(dt, speed, camD, lookY = null) {
     this.t += dt; const a = this.a, b = this.beast, still = speed < 0.12, on = (n) => (a[n] || 0) > 0, p = still ? this.pose : 'stand'; for (const n in a) a[n] = Math.max(0, a[n] - dt);
     const bell = (n, d) => (on(n) ? Math.sin(Math.min(1, a[n] / d) * Math.PI) : 0), D = this.k.howl || 1.5;
-    b.update(dt, { speed: speed / this.scale, pose: p === 'sit' || p === 'lie' ? p : 'stand', graze: p === 'eat' ? 0.95 : 0, rear: p === 'rear' ? 1 : 0, call: on('call') ? Math.min(1, bell('call', D) * 1.6) : 0, alert: on('call') ? 1 : 0.15, lookY: lookY ?? (still ? Math.sin(this.t * 0.6) * 0.55 * (Math.sin(this.t * 0.19) > -0.2 ? 1 : 0) : 0), wag: on('wag') ? 1 : this.k.pet && speed > 0.2 ? 0.4 : 0.06, happy: on('wag') ? 1 : 0, jump: bell('jump', 0.62), strike: this.beast.snake ? bell('jump', 0.62) ** 3 : 0, tailUp: this.k.pet ? 0.3 : 0 }, camD);
+    b.update(dt, { air: this.fly?.air, speed: speed / this.scale, pose: p === 'sit' || p === 'lie' ? p : 'stand', graze: p === 'eat' ? 0.95 : 0, rear: p === 'rear' ? 1 : 0, call: on('call') ? Math.min(1, bell('call', D) * 1.6) : 0, alert: on('call') ? 1 : 0.15, lookY: lookY ?? (this.beast.bird ? 0 : still ? Math.sin(this.t * 0.6) * 0.55 * (Math.sin(this.t * 0.19) > -0.2 ? 1 : 0) : 0), wag: on('wag') ? 1 : this.k.pet && speed > 0.2 ? 0.4 : 0.06, happy: on('wag') ? 1 : 0, jump: bell('jump', 0.62), strike: this.beast.snake ? bell('jump', 0.62) ** 3 : 0, tailUp: this.k.pet ? 0.3 : 0 }, camD);
     b.body.rotation.z = on('shake') ? Math.sin(this.t * 34) * 0.16 * bell('shake', 0.9) : 0; b.body.position.y = on('jump') && !b.snake ? bell('jump', 0.62) * (0.35 + this.h * 0.35) / this.scale : 0;
     if (b.tongue) b.tongue.visible = speed > 1.8 || p === 'sit' || p === 'lie';
   }

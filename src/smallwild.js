@@ -57,6 +57,7 @@ export function makeSmallWild(X) {
     a.c.put(a.x, a.z, a.yaw, X.drawnH); a.c.update(dt, a.v, d, look === null ? null : clamp(look, -1.1, 1.1)); return d < 48 && a.age < 100;
   }
   return {
+    path: X.path, saw: X.saw,
     live, who, add, clear() { while (live.length) rid(live[0]); next = 5; },
     // you: { x, z }; c as in who(); on: may new ones appear
     update(dt, you, c, on) {

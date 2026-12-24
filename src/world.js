@@ -360,6 +360,12 @@ export class World {
     const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const k = p.k; if (!TRUNKS[k.name]) continue; k.tr ??= trunkR(this.species[k.name].v[k.v]); if (k.tr) for (let i = 0; i < p.n; i++) { const X = p.w[i * WS], Z = p.w[i * WS + 2]; if (Math.hypot(X - x, Z - z) < r) L.push({ x: X, z: Z, r: Math.max(0.07, k.tr * p.w[i * WS + 4] * (/cypress/.test(k.name) ? 1.7 : 1.15)) }); } } }
     return L;
   }
+  // branches a bird could land on within r metres: { x, y, z (on the bark), r (half its thickness), yaw (the way the limb runs), top (the tip of a tree) }. Only trees that are really standing there
+  perches(x, z, r) {
+    const L = [], p = V3; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue;
+      for (const g of c.packed || []) { const P = this.species[g.k.name].v[g.k.v].perch; if (!P?.length) continue; for (let i = 0; i < g.n; i++) { if (Math.hypot(g.w[i * WS] - x, g.w[i * WS + 2] - z) > r + g.k.reach) continue; M4.fromArray(g.m, i * 16); const s = g.w[i * WS + 4], yaw = Math.atan2(g.m[i * 16 + 8], g.m[i * 16 + 10]); for (const q of P) { p.set(q.x, q.y, q.z).applyMatrix4(M4); if (Math.hypot(p.x - x, p.z - z) < r) L.push({ x: p.x, y: p.y, z: p.z, r: q.r * s, yaw: yaw + q.a, top: q.top || 0 }); } } } }
+    return L;
+  }
   standing(x, z, r) {                                      // every live trunk within r metres: { x, z, r } (r = its radius at chest height)
     const L = []; for (const c of this.chunks.values()) { if (Math.abs((c.cx + 0.5) * CH - x) > CH + r || Math.abs((c.cz + 0.5) * CH - z) > CH + r) continue; for (const p of c.packed || []) { const k = p.k; if (!TRUNKS[k.name] || k.name === 'snag') continue; k.tr ??= trunkR(this.species[k.name].v[k.v]); if (k.tr) for (let i = 0; i < p.n; i++) { const X = p.w[i * WS], Z = p.w[i * WS + 2]; if (Math.hypot(X - x, Z - z) < r) L.push({ x: X, z: Z, r: k.tr * p.w[i * WS + 4] }); } } }
     return L;

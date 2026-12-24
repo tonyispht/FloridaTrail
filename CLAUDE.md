@@ -123,3 +123,12 @@ This replaces anything older above about plant levels, `lod`, `ground` and autom
 - Needs a hand only where number and unit are apart: pictures (`say(...)` in `fillText`), headings with bare numbers (`per('mi')`, `unit('mi')`, `pair(v, 'miles walked')`), inputs (convert in and out, see `gearui.js`, planner). "Mile 5 Camp" is a name and stays. `data-raw` on an element = leave alone. Signs in the world stay in miles.
 - First visit: metric outside the United States by time zone, then language.
 - **Clock**: time of day, length of a day and time standing still can be set on a Peaceful Walk only (`clockFree()` in main.js). A Real Hike always runs a 24-minute day while standing, whatever was chosen before.
+
+## Birds and the flying stick (2026-12-24, from the A.T. game)
+- Same files as the A.T. game: `src/birds.js` (11 birds), `src/flight.js` (ground, fly, land, perch), `tools/foundry/birdcalls.py` and the calls `assets/snd/{aeagle,aredtail,aperegrine,agreathorn,abarnowl,acardinal}.mp3` (synthesised). The A.T. repo's CLAUDE.md ("Birds") explains them. Fix one there first, then copy.
+- main.js: `flight`, `flyTick`, `takeOff`, `backToPath`, `farOut`. A bird goes anywhere on the map; `S.s` is always the nearest point of the trail, and the frame is laid again round it (`D.setFrameAt`).
+- **Flying stick** (`stick`, `#stick`; owner's wish): comes up under the thumb anywhere in the RIGHT half of the lower 55% of the screen that is not a button. Up climbs, down dives. A quick tap there still picks a branch.
+- Branches: `perch` points in `flora.js`, placed by `world.perches(x, z, r)`. A new tree shape needs its own `perch` list on its first Builder, or no bird can land on it.
+- No worker change: height travels as `v`, poses 5 fly, 6 soar, 7 perch.
+- Wild birds: `src/raptors.js` (eagles, vultures, hawks, owls, jays, cardinals). The wading birds, pelicans and cranes of `fauna.js` are separate and cannot be flown.
+- All of Florida's land is in memory, so there is nothing to stream; `D.known` says whether a place is on the map. Cabbage palms have one perch, in the crown.
