@@ -310,10 +310,12 @@ function dirAt(s) {
   D.pathPos(c(s - 2.5 * d), A); D.pathPos(c(s + 8 * d), Bp);
   return Math.atan2(-(Bp.x - A.x), -(Bp.z - A.z));
 }
+// stand on the path again, without the walk back (a new hike, a move, or lost)
+function noRoam() { roam = null; sitesFound = null; document.body.classList.remove('roam'); }
 function rebase() {
   for (const [m, o] of privyObjs) { o.removeFromParent(); const i = pads.indexOf(o.userData.pad); if (i >= 0) pads.splice(i, 1); privyObjs.delete(m); }
   for (const o of bathMarks) o.removeFromParent(); bathMarks.length = 0;
-  let ro = null; if (roam) { const q = D.pathPos(S.s, {}); ro = [roam.x - q.x, roam.z - q.z]; }
+  let ro = null; if (roam) { const q = D.pathPos(S.s, {}); ro = [roam.x - q.x, roam.z - q.z]; if (Math.hypot(ro[0], ro[1]) > 900) { ro = null; noRoam(); } }          // moved somewhere else on the trail since: start on the path
   if (kept) { kept.social?.dispose(); kept.dispose(); kept = null; }
   if (active) { active.social?.dispose(); active.dispose(); active = null; } clears.length = 0;     // (the campers and tents too, or they hang in the air over the new ground)
   for (const o of sites.values()) o.dispose();
@@ -1400,7 +1402,7 @@ $('waterBtn').onclick = () => { if (mode !== 'hike') return; const e = waterNow(
 const drawnH = (x, z) => world.drawnH(x, z);
 const beastNow = () => S.visit?.beast || ''; let self = null;      // the owner as an animal
 function waterNow() { if (beastNow() || watchNow() || mode !== 'hike' || !started || fall || bath) return null; if (!roam) return trail.waterHere(); return creeks && creeks.nearest(roam.x, roam.z).dist < 4 ? trail.waterHere(400) : null; }
-$('stBack').onclick = () => { if (!roam || mode !== 'hike') return; roam.auto = true; roam.drunk = 0; setWalking(true); toast('Heading back to the trail', 'follow your nose', 3); };
+$('stBack').onclick = () => { if (!roam || mode !== 'hike') return; const near = nearest(roam.x, roam.z, 400); if (!near || near.d > 212) { noRoam(); D.pathPos(S.s, P); heading = dirAt(S.s); yawOff = 0; playerYaw = null; rebase(); warm(); return toast('Back on the trail', 'you were a long way out', 4); } roam.auto = true; roam.drunk = 0; setWalking(true); toast('Heading back to the trail', 'follow your nose', 3); };
 $('mile').onclick = () => { cfg.mini = !cfg.mini; $('hud').classList.toggle('mini', cfg.mini); drawProfile.dirty = true; save(); };
 const paceLabel = () => { $('pace').textContent = (PACES.find((p) => p[0] === cfg.pace) || PACES[1])[0] + '×'; };
 $('pace').onclick = () => { const i = PACES.findIndex((p) => p[0] === cfg.pace); cfg.pace = PACES[(i + 1) % PACES.length][0]; paceLabel(); toast(PACES.find((p) => p[0] === cfg.pace)[1], 'walking speed', 2); save(); };
@@ -1447,8 +1449,8 @@ let restartArm = 0;
 $('restart').onclick = () => {
   if (performance.now() - restartArm > 4000) { restartArm = performance.now(); $('restart').textContent = 'Tap again to erase this hike'; return; }
   const kept = { gear: S.gear, custom: S.custom, waterCap: S.waterCap, gearFx: S.gearFx, look: S.look, lookT: S.lookT, ownHiker: S.ownHiker };
-  forgetHome(); S = Object.assign(fresh(), kept); setWalking(false); $('restart').textContent = '↺ Start a new thru-hike'; closeAll(); camp = null; mode = 'hike'; show('camp', false); show('arrive', false); $('bottom').style.visibility = ''; rebase(); warm();
-  trail.setup(() => { advance.st = D.stateAt(mile()); heading = dirAt(S.s); rebase(); warm(); drawProfile.dirty = true; save(); }, { lockMode: null });
+  forgetHome(); S = Object.assign(fresh(), kept); setWalking(false); $('restart').textContent = '↺ Start a new thru-hike'; closeAll(); camp = null; mode = 'hike'; noRoam(); $('fade').style.opacity = 0; show('camp', false); show('arrive', false); $('bottom').style.visibility = ''; rebase(); warm();
+  trail.setup(() => { noRoam(); advance.st = D.stateAt(mile()); heading = dirAt(S.s); rebase(); warm(); drawProfile.dirty = true; save(); }, { lockMode: null });
 };
 $('guideBtn').onclick = () => {
   closeAll(); if (!guideOk()) return; show('guide');
@@ -1461,7 +1463,7 @@ $('guideList').onclick = (e) => {
   const h = SHELTERS[+b.dataset.i];
   hikers.visit(clamp(h.m * D.MI - 32 * dir(), 0, D.TOTAL_M), h.n, null, true);      // a scouting trip: never moves the real hike
 };
-function jump(s) { setWalking(false); roam = null; S.s = s; yawOff = pitchOff = 0; advance.st = D.stateAt(mile()); rebase(); warm(); drawProfile.dirty = true; }
+function jump(s) { setWalking(false); noRoam(); S.s = s; yawOff = pitchOff = 0; advance.st = D.stateAt(mile()); rebase(); warm(); drawProfile.dirty = true; }
 
 // developer mode: move anywhere without hiking there
 function settle() {                                   // drop whatever stop we were in
