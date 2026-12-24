@@ -1,3 +1,4 @@
+import { say, per, unit, pair, watchUnits, metric } from './units.js';
 import * as THREE from 'three';
 import * as D from './data.js';
 import { trailMenu, markDone } from './trails.js';
@@ -1269,8 +1270,8 @@ async function finishCard(where) {
   const pet = S.dog ? petWords(S.dog.kind) : null;
   const cells = [
     [fkt ? fmtDH(fktHours()) : String(trail.day()), fkt ? 'FKT time' : 'days on trail'],
-    [miles.toFixed(0), 'miles walked'],
-    [Math.round(S.up * 3.28084).toLocaleString(), 'feet climbed'],
+    pair(miles.toFixed(0), 'miles walked'),
+    pair(Math.round(S.up * 3.28084).toLocaleString(), 'feet climbed'),
     [String(S.nights), 'nights out'],
     [`${S.visited.length}`, 'camps reached'],
     [fmtHours(S.walkSec / 3600).replace(' min', 'm').replace(' h ', 'h '), 'time walking']
@@ -1298,10 +1299,10 @@ async function finishCard(where) {
     });
   } else {
     g.fillStyle = 'rgba(240,232,200,.8)'; g.font = 'italic 34px Georgia, serif';
-    g.fillText('Big Cypress to Fort Pickens', W / 2, py + 90); g.fillText('1,111.9 miles on foot', W / 2, py + 140);
+    g.fillText('Big Cypress to Fort Pickens', W / 2, py + 90); g.fillText(say('1,111.9 miles on foot'), W / 2, py + 140);
   }
   g.fillStyle = 'rgba(240,232,200,.8)'; g.font = '27px Georgia, serif';
-  g.fillText(`${S.mode === 'peaceful' ? 'Peaceful Walk' : 'Real Hike'}${pet ? ` · with ${DOGS[S.dog.kind].name}` : ''}${(S.yellow || 0) > 0.5 ? ` · ${S.yellow.toFixed(0)} mi yellow-blazed` : ''}`, W / 2, H - 76);
+  g.fillText(say(`${S.mode === 'peaceful' ? 'Peaceful Walk' : 'Real Hike'}${pet ? ` · with ${DOGS[S.dog.kind].name}` : ''}${(S.yellow || 0) > 0.5 ? ` · ${S.yellow.toFixed(0)} mi yellow-blazed` : ''}`), W / 2, H - 76);
   g.fillStyle = '#8fcf8a'; g.font = '600 30px Georgia, serif'; g.fillText('Play it free: ' + GAME_URL.replace('https://', ''), W / 2, H - 32);
   return c;
 }
@@ -1343,12 +1344,12 @@ async function openStatsCard() {
   const route = S.route === 'sobo' ? 'Southbound' : 'Northbound', pet = S.dog ? petWords(S.dog.kind) : null;
   const n0 = (v) => Math.round(v).toLocaleString();
   const cells = [
-    [t.hiked.toFixed(1), 'miles walked'], [fkt ? fmtDH(fktHours()) : String(trail.day()), fkt ? 'FKT time' : 'days on trail'], [n0(t.up), 'feet climbed'],
-    [n0(t.down), 'feet descended'], [String(t.nights), 'nights out'], [`${t.shelters}`, 'camps reached'],
+    pair(t.hiked.toFixed(1), 'miles walked'), [fkt ? fmtDH(fktHours()) : String(trail.day()), fkt ? 'FKT time' : 'days on trail'], pair(n0(t.up), 'feet climbed'),
+    pair(n0(t.down), 'feet descended'), [String(t.nights), 'nights out'], [`${t.shelters}`, 'camps reached'],
     [String(t.falls), 'cliff falls · airlifted', t.falls > 0], [String(t.hospital), 'hospital trips', t.hospital > 0], [fmtHours(S.walkSec / 3600).replace(' min', 'm').replace(' h ', 'h '), 'time walking'],
   ];
   if (t.drinks) cells.push([String(t.drinks), 'drinks in town']); else cells.push([String(t.meals), 'meals eaten']);
-  if (t.offMi >= 0.1) cells.push([t.offMi.toFixed(1), 'miles off trail']); else cells.push([String(t.noRush), 'No Rush coffees']);
+  if (t.offMi >= 0.1) cells.push(pair(t.offMi.toFixed(1), 'miles off trail')); else cells.push([String(t.noRush), 'No Rush coffees']);
   cells.push([String(t.privies + t.catholes), 'privies + cat holes']);
   const extras = [t.yellow > 0.05 ? `${(t.yellow - t.aqua).toFixed(0)} mi yellow-blazed` : '', t.aqua > 0.05 ? `${t.aqua.toFixed(0)} mi canoe` : '', t.drinks && t.noRush ? `${t.noRush} coffees with No Rush` : '', pet ? `hiking with ${DOGS[S.dog.kind].name}` : ''].filter(Boolean);
   statCardCanvas = drawStatsCard({ hero: heroCopy, name: S.name || 'A hiker', line: `${route} · ${S.mode === 'peaceful' ? 'Peaceful Walk' : 'Real Hike'}${done ? ' · finished!' : ''}`, mile: p, total: D.META.total, stateName: D.stateAt(mile()), badge: done ? '🏔️ Finished the trail' : `Mile ${p.toFixed(1)}`, cells, extras, rank, url: GAME_URL });
@@ -1358,7 +1359,7 @@ async function shareStatsCard(how) {
   if (!statCardCanvas) return;
   const blob = await new Promise((r) => statCardCanvas.toBlob(r, 'image/png')); if (!blob) return;
   const fname = `${(S.name || 'Hiker').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Hiker'} AT stats.png`, file = new File([blob], fname, { type: 'image/png' });
-  const text = `Here is how far I got on the Florida Trail: mile ${trail.prog().toFixed(0)} of 1,112. Play it free: ${GAME_URL}`;
+  const text = say(`Here is how far I got on the Florida Trail: mile ${trail.prog().toFixed(0)} of 1,112. Play it free: ${GAME_URL}`);
   if (how === 'share' && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: 'My Florida Trail stats', text, url: GAME_URL }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   if (how === 'share') toast('Saved to your downloads', 'this device cannot open the share sheet, so post the image yourself', 5);
@@ -1376,6 +1377,7 @@ $('walk').onclick = () => { audio.start(); setWalking(!walking); };
 $('turn').onclick = () => { audio.start(); turnAround(); };
 $('runBtn').onclick = () => { audio.start(); setRunning(!running); if (running && !walking) setWalking(true); };
 $('viewBtn').onclick = () => setView(cfg.view === 'third' ? 'first' : 'third');
+watchUnits(() => { drawProfile.dirty = true; if (started || $('mile').textContent) hud(); });
 $('hsSel').onchange = (e) => { cfg.hs = +e.target.value; toast('Hiking speed', HSPEEDS.find((p) => p[0] === cfg.hs)?.[1] || '', 3); save(); };
 $('viewSel').onchange = (e) => setView(e.target.value);
 $('cineSel').onchange = (e) => { cfg.cine = +e.target.value; lastInput = t; save(); toast('Cinematic camera', cfg.cine ? 'drifting shots start after a quiet spell' : 'off', 3); };
@@ -1410,7 +1412,7 @@ const openStats = () => { $('statsBox').innerHTML = '<h2>Trail stats</h2>' + sta
 const openMap = () => {
   closeAll();
   const km = (D.META.total * D.MI - S.s) / D.MI, pct = (S.s / D.MI) / D.META.total * 100;
-  $('mapBox').innerHTML = `<h2>Trail map</h2><canvas id="mapCv"></canvas><p>Mile <b>${mile().toFixed(1)}</b> of ${D.META.total.toFixed(1)} · ${D.stateAt(mile())} · ${pct.toFixed(1)}% of the way${S.route === 'sobo' ? '' : ''}</p><p class="note">🟢 your walked route · 🔵 towns · 🔶 famous places${hikers?.marks().length ? ' · 🔹 real hikers you follow · players in green' : ''}</p><div class="choices"><button data-trails>🧭 Change trail</button><button id="mapHik">👥 Hikers</button><button id="mapStats">📊 Trail stats</button><button data-close>Close</button></div>`;
+  $('mapBox').innerHTML = `<h2>Trail map</h2><canvas id="mapCv"></canvas><p>${metric() ? 'Km' : 'Mile'} <b>${(mile() * per('mi')).toFixed(1)}</b> of ${(D.META.total * per('mi')).toFixed(1)} · ${D.stateAt(mile())} · ${pct.toFixed(1)}% of the way${S.route === 'sobo' ? '' : ''}</p><p class="note">🟢 your walked route · 🔵 towns · 🔶 famous places${hikers?.marks().length ? ' · 🔹 real hikers you follow · players in green' : ''}</p><div class="choices"><button data-trails>🧭 Change trail</button><button id="mapHik">👥 Hikers</button><button id="mapStats">📊 Trail stats</button><button data-close>Close</button></div>`;
   show('mapBox');
   drawTrailMap($('mapCv'), { s: S.s, startS: J.startMile(S.route, D.META.total) * D.MI, shelters: SHELTERS, towns: trail.points.filter((p) => p.kind === 'town').map((p) => ({ m: p.m, name: p.name })), landmarks: D.META.landmarks, states: D.META.states, marks: hikers?.marks() });
   if ($('mapHik')) $('mapHik').onclick = () => hikers?.show();
@@ -1568,8 +1570,8 @@ function drawProfile() {
     g.fillStyle = '#ffd36a'; g.beginPath(); g.moveTo(x - 4, y - 3); g.lineTo(x, y - 10); g.lineTo(x + 4, y - 3); g.fill();
   }
   g.fillStyle = '#ff6a4a'; g.beginPath(); g.arc(X(S.s), Y(D.eleAt(S.s)), 4, 0, 7); g.fill();
-  g.fillStyle = 'rgba(243,239,226,.85)'; g.textAlign = 'left'; g.fillText(`${Math.round(hi * 3.28084).toLocaleString()} ft`, 6, 12);
-  g.textAlign = 'right'; g.fillText('next 6 miles →', w - 6, 12);
+  g.fillStyle = 'rgba(243,239,226,.85)'; g.textAlign = 'left'; g.fillText(say(`${Math.round(hi * 3.28084).toLocaleString()} ft`), 6, 12);
+  g.textAlign = 'right'; g.fillText(metric() ? 'next 10 km →' : 'next 6 miles →', w - 6, 12);
 }
 
 // FKT clock: moving time plus every stop, against the records
@@ -1586,7 +1588,7 @@ function hud() {
   trail.refresh();
   const m = mile(), d = dir(), ft = Math.round(D.eleAt(S.s) * 3.28084), g = D.gradeAt(S.s) * d * 100;
   const prog = trail.prog(), total = D.META.total;
-  $('mile').innerHTML = `${m.toFixed(2)} <small>mi ${d > 0 ? '▲N' : '▼S'}</small>`;
+  $('mile').innerHTML = `${(m * per('mi')).toFixed(2)} <small>${unit('mi')} ${d > 0 ? '▲N' : '▼S'}</small>`;
   const e = estimates(S, prog, cfg.hpd);
   $('right').innerHTML = `${ft.toLocaleString()} ft · ${g >= 0.5 ? '↗' : g <= -0.5 ? '↘' : '→'} ${Math.abs(g).toFixed(0)}%<br>Day ${trail.day()} · ${J.fmtDate(trail.date())} · ${clockText(S.hour)}<br>${skyWord()[0]} ${Math.round(tempNow)}°F · ${J.seasonName(seasonNow)} · ${D.stateAt(m)}<br>${(D.surfaceAt(m)[1] === 2 ? 'Roadwalk · ' : D.surfaceAt(m)[1] === 5 ? 'Levee · ' : D.surfaceAt(m)[1] === 6 ? 'Beach · ' : '') + (BIOME_NAME[lastBio] || '')}${wade.depth > 0.08 ? ` · 🌊 ${wade.depth < 0.2 ? 'ankle' : wade.depth < 0.42 ? 'shin' : wade.depth < 0.62 ? 'knee' : wade.depth < 0.85 ? 'thigh' : 'waist'} deep` : ''}${S.type === 'fkt' ? '<br>' + fktLine() : ''}`;
   const [from, to] = J.doneSpan(S, m, total);
