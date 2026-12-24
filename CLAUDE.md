@@ -111,3 +111,9 @@ This replaces anything older above about plant levels, `lod`, `ground` and autom
 - **`read()` trusts nothing**: looks go through `importBuild`, strings lose `<`, `>` and `"`, photos must be real image data. A new kind of text shown with innerHTML is covered as long as it lives in `S`. **Never put `adminKey` in a backup.** Graphics settings (`DEVICE`) stay with the device.
 - While a backup is being loaded `frozen` in main.js stops `save()`, then the page reloads; other open tabs reload too (`BACKUP_KEY`). What was replaced waits in `trails-undo`.
 - Format changes: raise `v` and keep reading the old one, since players keep old codes.
+
+## Camping anywhere (same `src/wildcamp.js` and `src/bed.js` in all four games)
+- ⛺ (`makeCamp` in main.js) shows off the trail, and on it in the evening or when tired; also in the menu. `tentSpot` wants level, dry ground clear of trunks, roads and the path; `hammockSpot` wants two live trunks 2.9 to 8.5 m apart (shallow water under it is fine). Refusals say why, and point to the nearest hammock trees.
+- The camp is an `active` object like a shelter, with `wild: true`; the shelter that was standing waits in `kept`. `strikeCamp` packs up and brings it back. `clears` (world.js) keeps brush away without moving the ground or the trees.
+- `bed.js`: kinds (tent, hammock, tarp, bivy, cowboy), styles, colours, models, the picker with its preview (drawn by the game's own renderer into a canvas) and `bedNight` (rain, cold). Saved in `S.bed` and in localStorage `trail-camp-style`, shared by all trails. Peaceful Walk: any kind. Real Hike: the shelter in the pack, or cowboy camping.
+- Test: `__game.probe.makeCamp()`, `probe.camp()`, `probe.spot(kind, metres)`, `probe.trees(x, z, r)`.
