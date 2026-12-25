@@ -67,15 +67,17 @@ async function ownerKey(key, env) {
   if (!/^.{6,200}$/.test(key)) return false; const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ft-owner|' + key)))].join(); if (good.get(h) > Date.now()) return true;
   try { const q = new Request((env.OWNER_URL || 'https://ai-showcase-api.tonyispht.workers.dev') + '/api/admin/pulse?site=showcase', { headers: { Authorization: 'Bearer ' + key } }), ok = (await (env.OWNER_URL ? fetch(q) : env.SHOWCASE.fetch(q))).status === 200; if (ok) { if (good.size > 20) good.clear(); good.set(h, Date.now() + 6e5); } return ok; } catch { return false; }
 }
+// A phone alert for the owner, sent by the AI Showcase worker, which has the alert address. That host name exists only on the service binding.
+async function tellOwner(env, message) { try { await env.SHOWCASE.fetch(new Request('https://alert.internal/', { method: 'POST', body: JSON.stringify({ message }) })); } catch (e) { console.error('no alert', e.message); } }
 const isOwner = (req, env) => ownerKey((req.headers.get('Authorization') || '').replace(/^Bearer /, ''), env);
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const u = new URL(req.url), o = req.headers.get('Origin') || '', ip = req.headers.get('CF-Connecting-IP') || '';
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors(o) });
     if (u.pathname === '/health') return json({ ok: true }, o);
     if (!ORIGINS.test(o)) return json({ error: 'origin' }, o, 403);
-    if (u.pathname.startsWith('/api/')) return tooFast('a' + ip, 240, 60000) ? json({ error: 'slow' }, o, 429) : api(req, env, u, { json: (v, status) => json(v, o, status), isOwner: () => isOwner(req, env) });
+    if (u.pathname.startsWith('/api/')) return tooFast('a' + ip, 240, 60000) ? json({ error: 'slow' }, o, 429) : api(req, env, u, { json: (v, status) => json(v, o, status), isOwner: () => isOwner(req, env), tell: (m) => ctx.waitUntil(tellOwner(env, m)) });
     if (u.pathname === '/track' && req.method === 'POST') return tooFast('t' + ip, 20, 60000) ? json({ error: 'slow' }, o, 429) : track(req, o);
     if (u.pathname === '/room') { if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket' }, o, 426); if (tooFast('r' + ip, 20, 60000)) return json({ error: 'slow' }, o, 429); return env.TRAIL.getByName('trail').fetch(req); }
     if (u.pathname === '/chat') {
