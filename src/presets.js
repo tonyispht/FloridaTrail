@@ -1,6 +1,7 @@
 // Ready-made hikers for the plan sheet: a whole look, pack colours, a dog and (optionally) a kit, in one tap.
 // To add one, copy an entry and change it. `look` is a creator look (see people/looks.js), `dog` is a key of DOGS
 // (or 'none'), `gear` is a key of Gear.PRESETS (omit to keep the current pack), `kind`/`mode` set the hike type and style.
+import BORN from './people/bornlooks.json';
 import { PRESETS as LOOKS, SKIN, EYES, HAIR } from './people/looks.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -101,7 +102,12 @@ const trashPanda = mk(fromLook('Trail veteran'), {
   tattoos: [['forearmR', 'pine'], ['forearmL', 'feather'], ['upperR', 'wave']].map(([at, design]) => ({ at, design, ink: '#2a3138' }))
 });
 
+// Tony: the maker of these games, brought over from his character in Born To Live (body, sculpt = that game's own shape sliders)
+const { tony, solar } = BORN;
+
 export const HIKER_PRESETS = [
+  { id: 'tony', name: 'Tony', blurb: 'The maker of these games: shaved head, red-brown beard, light grey riding jacket, dark cargo pants and a black pack. His face and build come straight from Born To Live.', look: tony, dog: 'none' },
+  { id: 'solarflare', name: 'Solar Flare', blurb: 'Brown hair in a bun, bright blue-green eyes, a black dirt bike tee, frayed blue cutoffs with a pink bandana on the hip, and cowgirl boots. From Born To Live.', look: solar, dog: 'none' },
   { id: 'hypno', name: 'Hypno', blurb: 'The developer himself: wavy brown hair, full beard, cobalt fleece and green trail runners, and a pack with a swinging pocket watch and a Steam Deck for coding by headlamp. He signs every logbook with a spiral. No dog, just him and the trail.', look: hypno, dog: 'none', gear: 'hypno' },
   { id: 'trashpanda', name: 'Trash Panda', blurb: 'Bald with a short grey beard, black buff headband and tinted shades, an olive sun shirt and shorts, a blue pack, tan boots, tattooed forearms and a yellow bandana.', look: trashPanda, dog: 'none' },
   { id: 'longbeard-ada', name: 'Corey & Ada', blurb: 'Bald, short grey beard, navy fleece, teal tropical shorts, white pack, poles. Ada the white shepherd walks with you.', look: longBeard, dog: 'ada' },

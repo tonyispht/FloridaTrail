@@ -187,13 +187,16 @@ def convert(it, A, B, bn, node, out):
     zs = np.unique(tz)
     if len(zs) > 1 or zs[0]: meta['z'] = [[int(z), int((tz == z).sum() * 3)] for z in zs]          # index ranges by colour zone
     arr = dict(idx=b['idx'].astype('<u2'), w=np.clip(np.round(b['w'] * 8192), -32767, 32767).astype('<i2'), off=np.round(b['off'] / osc).astype('<i2'), map=mp.astype('<u2'), uv=np.round((uv - u0) / us * 65535).astype('<u2'), tri=tri.astype('<u2'))
+    rf = os.path.join(a['dir'], 'rest.npy')
+    if os.path.exists(rf):                                            # cut from the body by Born To Live: place on the neutral body (dm), distance to the hem, how tight it is pulled
+        q = np.load(rf)[pv]; arr['re'] = np.round(np.clip(q[:, :3] / 9, -1, 1) * 32767).astype('<i2'); arr['sd'] = np.round(np.clip(q[:, 3] / 4, 0, 1) * 65535).astype('<u2'); arr['tn'] = np.where(q[:, 4] > 1.5, 255, np.round(np.clip(q[:, 4], 0, 1) * 254)).astype('|u1')
     # 4. what it covers, and the shade inside it
     fn = np.cross(P[pt[:, 1]] - P[pt[:, 0]], P[pt[:, 2]] - P[pt[:, 0]]); nn = np.zeros((len(pv), 3))
     for k in range(3): np.add.at(nn, pt[:, k], fn)
     nn /= np.linalg.norm(nn, axis=1, keepdims=True) + 1e-12
     if slot in ('hair', 'beard'):
         q = P - B.skull; q[:, 1] = np.maximum(q[:, 1], -0.06); q /= np.linalg.norm(q, axis=1, keepdims=True); nn = nn * np.where((nn * q).sum(1) < 0, -1, 1)[:, None] * 0.4 + q; nn /= np.linalg.norm(nn, axis=1, keepdims=True)
-    if slot not in ('brows', 'lashes', 'glasses'):
+    if slot not in ('brows', 'fbrows', 'lashes', 'glasses', 'nails', 'teeth', 'tongue'):
         arr['ao'] = np.round(shade(above(P, B) if slot in ('top', 'bottom') else P, nn, pt[tz != 3], B.tri, B.base, {'hair': 0.09, 'beard': 0.05}.get(slot, 0.16), slot in ('hair', 'beard')) * 255).astype('|u1')
     if slot in ('top', 'bottom', 'shoes', 'mask'):
         hit, first, last = cover(B.base, B.n, P, pt, it.get('reach', 0.12)); hide = np.array([hit[i] and all(hit[j] for j in B.nb[i]) for i in range(NB)])
@@ -203,7 +206,7 @@ def convert(it, A, B, bn, node, out):
     if slot == 'hat': meta['line'], meta['ltop'] = hat_line(B, P, pt); print('   hat line front %.3f side %.3f back %.3f' % (meta['line'][36], meta['line'][54], meta['line'][0]))
     # 5. one small file, and a line in the catalogue
     blob = pack(meta, arr); open(f'{out}/{it["id"]}.bin', 'wb').write(blob); by = it.get('by') or info.get('author', '?')
-    e = dict(slot=slot, label=it['label'], by='MakeHuman team' if by == 'makehuman_system' else by, lic=info.get('license', '?'), src=it['src'], kb=round((len(blob) + sum(os.path.getsize(f'{out}/{t}') for t in tex.values())) / 1024))
+    e = dict(slot=slot, label=it['label'], by='MakeHuman team' if by == 'makehuman_system' else by, lic=it.get('lic') or info.get('license', '?'), src=it['src'], kb=round((len(blob) + sum(os.path.getsize(f'{out}/{t}') for t in tex.values())) / 1024))
     if tex: e['tex'] = tex
     e.update(more); e.update(it.get('o', {})); print('   files', e['kb'], 'KB'); return e
 
@@ -216,6 +219,6 @@ def main():
         cat[it['id']] = convert(it, A, B, bn, node, out)
     cat = {i['id']: cat[i['id']] for i in ITEMS if i['id'] in cat}
     for f in os.listdir(out):                                         # nothing left over from items that were dropped
-        if re.sub(r'(-[cn])?\.(webp|bin)$', '', f) not in cat and f[:2] in ('h-', 'b-', 't-', 'p-', 's-', 'c-', 'g-', 'j-', 'e-', 'l-'): os.remove(f'{out}/{f}')
+        if re.sub(r'(-[cno])?\.(webp|bin)$', '', f) not in cat and f[:2] in ('h-', 'b-', 't-', 'p-', 's-', 'c-', 'g-', 'j-', 'e-', 'l-', 'n-', 'x-'): os.remove(f'{out}/{f}')
     open(catf, 'w').write('{\n' + ',\n'.join(json.dumps(k) + ': ' + json.dumps(v) for k, v in cat.items()) + '\n}\n'); print(len(cat), 'items in the wardrobe,', round(sum(e['kb'] for e in cat.values()) / 1024, 1), 'MB')
 if __name__ == '__main__': main()
