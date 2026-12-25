@@ -181,3 +181,9 @@ This replaces anything older above about plant levels, `lod`, `ground` and autom
 - **Bird button and flying lesson** (2026-12-25, owner's wish): 🦅 `#birdGo` above ⛺, only for donors and the owner; one tap = the last bird (`localStorage['trails-last-bird']`), the first time the choice (`goBird()` in hikers.js). The lesson is `FLYING()` in `tutorial.js` (steps with `free` keep the whole screen live, `hold()` = done for so many seconds): offered once (`trails-fly-tour`), always in ☰ > 🪽 How to fly. **When a flying button changes, update its step.**
 - **Fingers are counted from `e.touches`** (main.js, above the `view` handlers): iPhones sometimes never report a finger as lifted, and one forgotten finger made a single finger zoom instead of turning the view. Do not rely on pointerup alone.
 - **The main screen never scrolls** (2026-12-25, owner's wish): last CSS block of page.html. Continue on top, short cards, small buttons in one row, less text on short screens. Anything new there must fit 320x480 to 412x690 and 844x340. While it shows, the bird and walking buttons are hidden.
+
+## Free Cloudflare allowance (2026-12-25)
+The account must stay on the free plan: D1 allows 5 million rows read and 100,000 written a day for ALL games together, and every database call fails once that is used up (until midnight UTC). On 2026-12-25 the owner dashboard recounting all history on every refresh used it up.
+- Never recount old rows in anything that repeats. In `worker/stats.js`, `limit()` keeps one counter row per visitor and day (`gp_limits`), and `remember()` keeps worked-out numbers in `gp_cache` (history 10 minutes, today 2 minutes, activity list until something happens; over 150,000 rows a day per number it slows to every 30 minutes).
+- `recordPing` writes every second ping only (online = seen in the last 2 minutes).
+- The same block is in all four servers (aishowcase `worker/worker.js` for the Appalachian Trail): change them together.
