@@ -1,4 +1,5 @@
 // Everything that happens along the way: setup, water, towns, people, animals, journal and planner.
+import { keep } from './store.js';
 import { say, per, metric } from './units.js';
 import * as L from '../data/logistics.json';
 import * as J from './journey.js';
@@ -81,7 +82,7 @@ export function createTrail(G) {
       photos[e.photo] = photo;
       const ids = Object.keys(photos);
       while (ids.length > 30) delete photos[ids.shift()];
-      try { localStorage.setItem('ft-hike-photos' + KEYX, JSON.stringify(photos)); } catch {}
+      keep('ft-hike-photos' + KEYX, JSON.stringify(photos));
     }
     S().journal.push(e);
     if (S().journal.length > 300) S().journal.splice(0, S().journal.findIndex((x) => !x.photo) + 1 || 1);
@@ -473,7 +474,7 @@ ${BACKEND ? `
     ask(`🥾 ${h.name}`, `<p><i>“${esc(line)}”</i></p>`, [
       ...(Gear.canShoot(st) ? [['📷 Photo together', () => { snapshot(`${you()} and ${h.name}`); done(); }]] : []),
       ['Share a snack', () => { st.food = Math.max(0, st.food - 0.2); st.energy = Math.min(100, st.energy + 8); done([`${h.name} grins`, 'good company helps']); }],
-      ...(met && moments.canJoin(h) ? [[`🤝 Hike together for a while`, () => { moments.join(h); const o = objs.get(e); if (o) o.gone = 1; done([`${h.name} falls in beside you`, 'you have a tramily now']); }]] : []),
+      ...(met && moments.canJoin(h) ? [[`🤝 Hike together for a while`, () => { moments.join(h); const o = objs.get(e); if (o) o.gone = 1; done([`${h.name} falls in beside you`, 'tap them, or open your pack 🎒, when you want to part ways']); }]] : []),
       ['See you up the trail', () => { leave(e); done(); }]
     ]);
   }
@@ -626,8 +627,9 @@ ${BACKEND ? `
     const st = S();
     sheet(`<h2>🎒 ${esc(you())}’s pack</h2>${msg ? `<p class="good">${msg}</p>` : ''}<div id="pk_rows">${packRows()}</div>
       <div class="choices"><button data-s="gear" class="primary">Change what you carry</button><button data-s="eat">🥜 Eat a snack (0.4 lb)</button><button data-s="skin"${st.kits ? '' : ' disabled'}>🩹 Treat feet with moleskin</button>
-      <button data-s="dump">Pour out a liter</button><button data-s="leave">Leave 2 lb of food behind</button><button data-s="close">Close</button></div>`);
+      <button data-s="dump">Pour out a liter</button><button data-s="leave">Leave 2 lb of food behind</button>${st.tram?.length ? '<button data-s="friends">🤝 Hiking partners</button>' : ''}<button data-s="close">Close</button></div>`);
     sacts = {
+      friends: () => { closeSheet(); moments.friends(); },
       gear: () => gearSheet(st, (html) => (sheet(html), sacts), { onClose: () => { G.save(); packSheet(); } }),
       eat: () => packSheet(U.eat(st, 0.4, 18) ? 'Trail mix. Better already.' : 'The food bag is empty. Find a town.'),
       skin: () => { st.kits--; U.moleskin(st); G.passTime(0.15); packSheet('Taped up. The hot spots ease.'); },

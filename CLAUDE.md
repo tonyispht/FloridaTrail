@@ -132,3 +132,7 @@ This replaces anything older above about plant levels, `lod`, `ground` and autom
 - No worker change: height travels as `v`, poses 5 fly, 6 soar, 7 perch.
 - Wild birds: `src/raptors.js` (eagles, vultures, hawks, owls, jays, cardinals). The wading birds, pelicans and cranes of `fauna.js` are separate and cannot be flown.
 - All of Florida's land is in memory, so there is nothing to stream; `D.known` says whether a place is on the map. Cabbage palms have one perch, in the crown.
+
+## Saving when storage is full, and hiking partners (2026-12-24, same as in the Appalachian game)
+- `src/store.js`: map copies (`osm1:*`) are capped, and anything that matters is written through `keep()`, which makes room when the storage shared by all four games is full. Never `setItem` inside an empty catch. `save()` warns when it fails and also runs when the page is hidden.
+- Partners (`moments.js`): keep pace by moving as far as you do; tap them, or 🎒 > 🤝 Hiking partners, to part ways.
