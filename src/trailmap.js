@@ -20,7 +20,7 @@ const LABELS = [[20, 'Big Cypress', -1], [118, 'Okeechobee', -1], [205, 'Kissimm
 // Puts the map in the page with zooming (mapzoom.js): tap, pinch, wheel, drag and the buttons beside it.
 export const openTrailMap = (cv, data) => mapZoom(cv, (v) => drawTrailMap(cv, data, v));
 
-export function drawTrailMap(cv, { s, dirN, shelters, towns, landmarks, states, startS, metric, marks = [] }, v = { z: 1, x: 0, y: 0 }) {
+export function drawTrailMap(cv, { s, dirN, shelters, towns, landmarks, states, startS, walked = [], metric, marks = [] }, v = { z: 1, x: 0, y: 0 }) {
   const dpr = Math.min(2, window.devicePixelRatio || 1), B = { w: -87.7, e: -79.95, n: 31.12, s: 25.02 }, R = route(), kx = Math.cos(28.3 * Math.PI / 180);
   const W = Math.min((cv.closest('.modal')?.clientWidth || 436) - 36, 620, window.innerHeight * 0.62 * (B.e - B.w) * kx / (B.n - B.s)), scale = W / ((B.e - B.w) * kx), H = Math.round((B.n - B.s) * scale);
   const Z = v.z, cw = Math.round(W * dpr), ch = Math.round(H * dpr); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; } cv.style.width = W + 'px'; cv.style.height = H + 'px'; cv.style.borderRadius = '10px';
@@ -50,6 +50,7 @@ export function drawTrailMap(cv, { s, dirN, shelters, towns, landmarks, states, 
   for (const h of shelters) { const [x, y] = at(h.m), w = close ? 1.6 * big : 1.4; if (seen(x, y)) g.fillRect(x - (close ? w / 2 : 0.6), y - (close ? w / 2 : 0.6), w, w); }
   g.fillStyle = '#9fd0ff';
   for (const t of towns) { const [x, y] = at(t.m); g.beginPath(); if (!seen(x, y)) continue; g.arc(x, y, 1.7 * big, 0, 7); g.fill(); }
+  for (const [a, b] of walked) line(Math.min(a, b) * D.MI, Math.max(a, b) * D.MI, '#8fe08a', 4);
   line(lo, hi, '#8fe08a', 4);
   for (const [m] of landmarks) { const [x, y] = at(m); g.fillStyle = '#e8b45a'; g.beginPath(); g.moveTo(x, y - 4 * big); g.lineTo(x - 3 * big, y + 2 * big); g.lineTo(x + 3 * big, y + 2 * big); g.fill(); }
   g.font = '10.5px sans-serif'; g.fillStyle = 'rgba(244,238,214,.86)'; g.strokeStyle = 'rgba(12,24,20,.7)'; g.lineWidth = 2.5;

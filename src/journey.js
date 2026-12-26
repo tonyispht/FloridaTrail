@@ -6,6 +6,7 @@ export const CENTRAL = 881.45;                    // the Apalachicola River: Cen
 
 // the way you are walking: the route's direction, reversed if you have turned around (S.back)
 export const dirOf = (S) => (S.route === 'sobo' ? -1 : 1) * (S.back ? -1 : 1);
+export const HF = 0;                              // no flip-flop here (anymile.js asks)
 export const startMile = (route, total) => (route === 'sobo' ? total : 0);
 export const progress = (S, mile, total) => (S.route === 'sobo' ? total - mile : mile);                 // miles of trail completed
 export const doneSpan = (S, mile, total) => (S.route === 'sobo' ? [mile, total] : [0, mile]);           // the completed stretch, for the progress bar
@@ -17,7 +18,7 @@ export function dateFor(start, trailDay) {
   const [y, m, d] = (start || DEFAULT_START.nobo).split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + trailDay - 1, 12));
 }
-export const trailDay = (S, mile, total) => Math.floor(Math.max(0, progress(S, mile, total) + (S.retraced || 0) - (S.yellow || 0)) / (S.mpd || 16) + 1e-6) + 1 + (S.zeros || 0);
+export const trailDay = (S, mile, total) => Math.floor(Math.max(0, progress(S, mile, total) + (S.retraced || 0) - (S.yellow || 0) - (S.tp || 0)) / (S.mpd || 16) + 1e-6) + 1 + (S.zeros || 0);
 export const dayOfYear = (date) => Math.floor((date - Date.UTC(date.getUTCFullYear(), 0, 0)) / 864e5);
 export const fmtDate = (date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
