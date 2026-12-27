@@ -619,14 +619,15 @@ ${BACKEND ? `
     return { g, leaving: 0 };
   }
   const drop = (o) => o.g.forEach((x) => scene.remove(x.o));
+  let tickN = 0;
   function tick(t, dt) {
     const s = S().s, d = dir();
     roads.tick(dt, roadPts);
     fest.tick();
-    for (const e of roadPts) { const k = key(e); if (S().past[k] && Math.abs(e.s - s) > 26) delete S().past[k]; }   // walk away and come back (or turn round) and the road stops you again
+    if (!(tickN = (tickN + 1) % 8)) for (const e of roadPts) { const k = key(e); if (S().past[k] && Math.abs(e.s - s) > 26) delete S().past[k]; }   // walk away and come back (or turn round) and the road stops you again
     for (const e of points) {
+      const ahead = (e.s - s) * d; if ((ahead >= 90 || ahead <= -25) && !objs.has(e)) continue;      // far off: by far the most
       if (!STANDOFF[e.kind] || e.kind === 'town' || e.kind === 'piece' || (calm() && SKIP_CALM.has(e.kind))) continue;
-      const ahead = (e.s - s) * d;
       let o = objs.get(e);
       const want = ahead < 90 && ahead > -25 && (o || !moments.offSeason(e)) && !o?.gone && (!o || o.leaving < (o.g[0]?.o.userData.person ? 25 : 6));
       if (o && !want) { drop(o); objs.delete(e); continue; }
