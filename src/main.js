@@ -1562,7 +1562,8 @@ $('trailsBtn').onclick = pickTrail; document.addEventListener('click', (e) => { 
 const backupHiker = () => { const was = walking; closeAll(); setWalking(false); openBackup({ link, save: () => { if (started) save(); }, freeze: (v = true) => { frozen = v; }, close: () => { if (was) setWalking(true); } }); };
 if (PREVIEW) document.querySelectorAll('[data-backup]').forEach((b) => b.remove()); if (!BACKEND) $('boardBtn').remove();
 $('planBtn').onclick = () => { closeAll(); trail.planner(); };
-$('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? '🔊 Sound: on' : '🔇 Sound: off'; };
+const paintSound = () => { const v = Math.round(audio.vol * 100); $('sound').textContent = audio.on ? '🔊 Sound: on' : '🔇 Sound: off'; $('vol').value = v; $('volLabel').textContent = audio.on ? v + '%' : 'off'; };
+$('sound').onclick = () => { audio.start(); audio.toggle(); paintSound(); }; $('vol').oninput = (e) => { audio.start(); audio.volume(e.target.value / 100); paintSound(); }; paintSound(); addEventListener('storage', (e) => { if (e.key === 'trails-sound') paintSound(); });
 function toggleFull() {
   const d = document, el = d.documentElement;
   if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);

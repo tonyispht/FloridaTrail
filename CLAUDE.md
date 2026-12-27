@@ -207,3 +207,4 @@ The account must stay on the free plan: D1 allows 5 million rows read and 100,00
 - What was replaced on a device waits in `trails-undo`. Photos are not sent. Limits in the worker: 1.2 MB a player, 20,000 saves a day in all, copies untouched for a year are deleted.
 - Test: `index.html?net=http://127.0.0.1:<port>` in two browser profiles, not `?test` (it switches linking off).
 - **The bedtime card keeps the shelter's options** (2026-12-26, a player's report): `beforeBed()` in main.js copies the buttons of `arrivePanel()` onto "A night at ..." and adds Back. A new button in the panel shows up there by itself.
+- **Sound choice is kept** (2026-12-26, owner's wish): on or off and the volume live in `localStorage['trails-sound']`, shared by all four games, never in `cfg` (it belongs to the device, so it is not backed up or linked). `audio.js` `volume(v)`, `toggle()`; ☰ slider `#vol`. Everything that makes sound must go through `master`.
