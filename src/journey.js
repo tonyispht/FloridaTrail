@@ -1,5 +1,6 @@
 // Which way you're hiking, what day it is on the trail, and what that does to sun, weather, leaves and water levels in Florida.
 // Pure functions: no rendering, no DOM.
+import { dayNow } from './days.js';
 export const ROUTES = { nobo: 'Northbound: Big Cypress to Fort Pickens', sobo: 'Southbound: Fort Pickens to Big Cypress' };
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 export const CENTRAL = 881.45;                    // the Apalachicola River: Central Time to the west
@@ -18,7 +19,8 @@ export function dateFor(start, trailDay) {
   const [y, m, d] = (start || DEFAULT_START.nobo).split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + trailDay - 1, 12));
 }
-export const trailDay = (S, mile, total) => Math.floor(Math.max(0, progress(S, mile, total) + (S.retraced || 0) - (S.yellow || 0) - (S.tp || 0)) / (S.mpd || 16) + 1e-6) + 1 + (S.zeros || 0);
+export const trailDay = (S, mile, total) => dayNow(S, milesDay(S, mile, total));      // nights and midnights, see days.js
+export const milesDay = (S, mile, total) => Math.floor(Math.max(0, progress(S, mile, total) + (S.retraced || 0) - (S.yellow || 0) - (S.tp || 0)) / (S.mpd || 16) + 1e-6) + 1 + (S.zeros || 0);
 export const dayOfYear = (date) => Math.floor((date - Date.UTC(date.getUTCFullYear(), 0, 0)) / 864e5);
 export const fmtDate = (date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
