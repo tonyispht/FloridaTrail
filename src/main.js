@@ -61,6 +61,7 @@ import { prepare as prepareClothes, ready as clothesReady } from './people/wardr
 import { Person } from './people/person.js';
 import { wearHiker, shareHiker, shareName } from './myhiker.js';
 import { openBackup, backupNote, BACKUP_KEY } from './backup.js';
+import { startLink } from './link.js';
 import { packFromGear } from './people/pack.js';
 import { modernise, defaultLook } from './people/looks.js';
 import { makePassers } from './people/crowd.js';
@@ -96,6 +97,7 @@ const tcam = { zoom: 1, px: 0, pz: 0 };                       // free camera out
 const inTown = () => !!townScene && mode !== 'hike' && !townWalk && !bathSpot;
 const cfg = { pace: 1, hs: 1, autoQ: true, quality: matchMedia('(pointer: coarse)').matches ? 'med' : 'high', weather: 'auto', dayLen: 24, hpd: 8, view: 'third', camDist: 4, cine: 0, cineV: 2 };
 let hadQuality = false;
+function readHike() {                                    // also called again when a newer hike came in from a linked device while loading
 try {
   const v = JSON.parse(localStorage.getItem('ft-hike-v1' + KEYX) || (PREVIEW && localStorage.getItem('ft-hike-v1')) || 'null');
   if (v?.S) { const f = fresh(); for (const k in f) if (typeof f[k] === 'number' && k in v.S && (v.S[k] === null || typeof v.S[k] === 'object' || !Number.isFinite(+v.S[k]))) delete v.S[k]; }      // a damaged number falls back to its default
@@ -106,11 +108,15 @@ Gear.ensure(S);
 if (!S.bedPack) { if (S.mode === 'peaceful' && S.hiked > 1 && S.bed?.kind && S.bed.kind !== 'cowboy' && !Gear.shelters(S).some((g) => Gear.kindOf(g.v) === S.bed.kind)) { const g = S.gear.shelter; g.v = S.bed.kind; g.on = true; delete g.oz; delete g.cost; } S.bedPack = 1; }
 if (!PACES.some((p) => p[0] === cfg.pace)) cfg.pace = cfg.pace > 4 ? 4 : 2;
 if (!HSPEEDS.some((p) => p[0] === cfg.hs)) cfg.hs = 1;
+}
+readHike();
 let frozen = false;      // a backup was just loaded: the page reloads, and nothing may be saved over it
 let saveBad = 0;
 const save = () => { if (TEST || TRAILER || frozen) return; if (keep('ft-hike-v1' + KEYX, JSON.stringify({ S, cfg }), 'ft-hike-photos' + KEYX)) { saveBad = 0; return; } if (Date.now() - saveBad > 12e4) { saveBad = Date.now(); toast('Your hike could not be saved', 'this browser has no room, or is in a private window. ☰ > Back up keeps a copy', 10); } };
 // phones close pages without a word: keep the hike the moment it goes out of sight
 const saveNow = () => { if (started && mode !== 'title') save(); }; addEventListener('pagehide', saveNow); document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+// linked devices (src/link.js): start after the two savers above, so what goes online is the newest
+const link = startLink({ get here() { return HERE; }, save: saveNow, freeze: (v = true) => { frozen = v; }, pause: () => { closeAll(); setWalking(false); }, note: (m) => backupNote(m) }, TEST || TRAILER || !!PREVIEW);
 
 /* ---------- renderer and scenes ---------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
@@ -1119,13 +1125,25 @@ $('arrive').addEventListener('click', (ev) => {
     $('camp').innerHTML = act === 'sleep' ? `<h2>A night at ${active.data.n}</h2><p id="campText">${active.wild && !active.fireOk ? 'Boots off. Not a sound but the woods.' : 'Boots off. The fire crackles.'}</p><div class="choices"><button id="campGo">Go to sleep</button></div>`
       : `<h2>Lunch at ${active.data.n}</h2><p id="campText">${S.food > 0 ? (Gear.has(S, 'stove') ? 'A hot lunch off the stove, tortillas and cold spring water.' : 'Cold-soaked noodles, peanut butter and cold spring water.') : 'Your food bag is empty. Water will have to do.'}</p><div class="choices"><button id="campGo">Shoulder the pack</button></div>`;
     if (act === 'sleep') wakeRow($('campGo').parentNode, { cfg, now: S.hour, rise: sunNow.rise, clock: clockText, real: S.mode !== 'peaceful', onset: (h) => { camp.hours = h; } });
+    if (act === 'sleep') beforeBed();
     $('fade').style.opacity = 0;
   }, 900);
   save();
 });
+// staying the night is not the same as going to bed: everything the shelter (or your camp) offers stays on the card until you sleep, and there is a way back
+function beforeBed() {
+  arrivePanel(); const all = [...$('arrive').querySelectorAll('button[data-act], button[data-wc="restyle"]')].filter((b) => !b.disabled && !['sleep', 'pass', 'eat'].includes(b.dataset.act));
+  const el = document.createElement('div'); el.id = 'campPre'; el.innerHTML = `<p>Before bed:</p><div class="choices">${all.map((b) => `<button data-pre="${b.dataset.act || 'restyle'}">${b.innerHTML}</button>`).join('')}</div>`;
+  const no = document.createElement('button'); no.id = 'campNo'; no.dataset.pre = 'back'; no.textContent = '⬅️ Not yet'; $('campGo').after(no); $('campGo').parentNode.after(el);
+}
+$('camp').addEventListener('click', (ev) => {
+  const k = ev.target.closest('[data-pre]')?.dataset.pre; if (!k || !camp || camp.type !== 'sleep' || camp.sleeping || camp.leaving) return;
+  camp = null; mode = 'arrive'; $('bottom').style.visibility = 'hidden'; show('camp', false); show('hud'); show('arrive'); arrivePanel(); save();
+  if (k !== 'back') $('arrive').querySelector(k === 'restyle' ? '[data-wc="restyle"]' : `[data-act="${k}"]`)?.click();
+});
 $('camp').addEventListener('click', (ev) => {
   if (ev.target.id !== 'campGo' || !camp || camp.leaving) return;
-  if (camp.type === 'sleep' && !camp.sleeping) { camp.sleeping = true; camp.t = 0; ev.target.disabled = true; $('wakeRow')?.remove(); camp.night = rollNight(); startMice(camp.night); $('campText').textContent = camp.night.sleepLine || 'Sleeping… the stars wheel over the palms.'; return; }
+  if (camp.type === 'sleep' && !camp.sleeping) { camp.sleeping = true; camp.t = 0; ev.target.disabled = true; $('wakeRow')?.remove(); $('campPre')?.remove(); $('campNo')?.remove(); camp.night = rollNight(); startMice(camp.night); $('campText').textContent = camp.night.sleepLine || 'Sleeping… the stars wheel over the palms.'; return; }
   if (camp.type === 'eat') U.eat(S, 0.5, 55);
   if (camp.type === 'fire') { camp.leaving = true; $('fade').style.opacity = 1; setTimeout(() => { if (active) active.lit = false; camp = null; mode = 'hike'; show('camp', false); show('hud'); $('fade').style.opacity = 0; save(); }, 600); return; }
   leaveCamp();
@@ -1541,7 +1559,7 @@ $('journalBtn').onclick = () => { closeAll(); trail.journal(); };
 $('boardBtn').onclick = openLeaderboard; const pickTrail = () => { const was = walking; setWalking(false); trailMenu({ here: 'ft', save: () => { if (started) save(); }, close: () => { if (was) setWalking(true); } }); };      // from the title, the menu, the map or the plan sheet; whatever was open is still there if you stay
 $('trailsBtn').onclick = pickTrail; document.addEventListener('click', (e) => { if (e.target.closest?.('[data-trails]')) pickTrail(); if (e.target.closest?.('[data-backup]')) backupHiker(); });
 // save the hiker and every hike as a code or a file, or load one (src/backup.js)
-const backupHiker = () => { const was = walking; closeAll(); setWalking(false); openBackup({ save: () => { if (started) save(); }, freeze: (v = true) => { frozen = v; }, close: () => { if (was) setWalking(true); } }); };
+const backupHiker = () => { const was = walking; closeAll(); setWalking(false); openBackup({ link, save: () => { if (started) save(); }, freeze: (v = true) => { frozen = v; }, close: () => { if (was) setWalking(true); } }); };
 if (PREVIEW) document.querySelectorAll('[data-backup]').forEach((b) => b.remove()); if (!BACKEND) $('boardBtn').remove();
 $('planBtn').onclick = () => { closeAll(); trail.planner(); };
 $('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? '🔊 Sound: on' : '🔇 Sound: off'; };
@@ -2166,7 +2184,7 @@ async function boot() {
   if (BACKEND && !TEST && !TRAILER && !PREVIEW) { countVisit(); ownerChip(); startStats(() => ({ mile: started ? mile() : 0, mode: started ? S.mode : '', q: cfg.quality }), () => ({ name: S.name || '', cid: S.cid || '', day: started ? trail.day() : 0, hiked: S.hiked || 0, at: started ? mile() : 0 }));
     startBoard({ ensureCid: () => { if (!S.cid) { S.cid = (crypto.randomUUID ? crypto.randomUUID() : 'c' + Math.random().toString(36).slice(2) + Date.now().toString(36)); save(); } return S.cid; }, snapshot: boardSnapshot }); }
   await lp(4, 'Reading the trail…');
-  await D.loadData(B);
+  await D.loadData(B); if (await link.early()) readHike();
   await lp(22, 'Meeting your fellow hikers…');
   await loadPeople(B.people);
   // face and body sliders: a small separate file, and the hike still starts without it
@@ -2239,7 +2257,7 @@ async function boot() {
   await lp(100, 'Ready');
   $('loading').classList.add('out'); setTimeout(() => { $('loading').style.display = 'none'; }, 650);
   if (S.hiked > 1) { $('go').textContent = `Continue at mile ${mile().toFixed(1)} (${S.mode === 'peaceful' ? 'peaceful walk' : 'real hike'})`; $('go').classList.remove('hidden'); $('goPeace').querySelector('b').textContent = '🌿 New Peaceful Walk'; $('goReal').querySelector('b').textContent = '🥾 New Real Hike'; }
-  show('title'); if (!TEST && !TRAILER) backupNote();
+  show('title'); if (!TEST && !TRAILER) backupNote(); link.ready();
   tour = makeTutorial({ bird: birdNow, fly: { get on() { return flight.flying; }, get perched() { return flight.perched; }, get F() { return flight.F; }, turn: () => steerIn() + stick.turn, lift: () => (upK || keys.KeyW || keys.ArrowUp ? 1 : 0) - (dnK || keys.KeyS || keys.ArrowDown ? 1 : 0) + stick.lift }, mode: () => mode, walking: () => walking, yaw: () => yawOff, stop: () => setWalking(false), peaceful: () => S.mode === 'peaceful', awake: () => { lastInput = t; }, mini: (v) => { const was = !!cfg.mini; cfg.mini = v; $('hud').classList.toggle('mini', v); drawProfile.dirty = true; return was; } });
   $('howBtn').onclick = () => { closeAll(); if (mode !== 'hike') return toast('Finish what you are doing first', 'then open the menu again', 4); tour.start(); };
   const begin = (isNew) => {
