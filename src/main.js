@@ -31,6 +31,7 @@ import { zeroPlan, restDay, zeroLine, MEALS_LB, DRINK } from './zero.js';
 import { onFoot, carInWay, besideCar, cars } from './traffic.js';
 import { wakeRow, wakeSay, restOf } from './wake.js';
 import { tentSpot, hammockSpot, buildWild } from './wildcamp.js';
+import { canSwap, traders, quote, deals, trade } from './swap.js';
 import { BEDS, bedOf, keepBed, bedName, bedNight, bedEditor, wideOf, useRenderer } from './bed.js';
 import { makeSocial, isEvening, CHAT, fireTalk } from './social.js';
 import { Dog, DOGS, bannedAt, petWords, dogName, isCat } from './dog.js';
@@ -97,7 +98,7 @@ const SHELTERS = D.META.shelters;
 
 /* ---------- saved hike ---------- */
 const fresh = () => ({ said: [], s: 0, hiked: 0, walkSec: 0, hikerSec: 0, restSec: 0, up: 0, down: 0, nights: 0, meals: 0, visited: [], done: {}, energy: 100, hour: 7.6, day: 1, wet: 0, wseed: 1 + Math.floor(Math.random() * 1e9),
-  name: '', route: 'nobo', leg: 1, back: false, retraced: 0, start: J.DEFAULT_START.nobo, mpd: 16, gear: null, custom: [], waterCap: 3, gearFx: true, sick: 0, water: 3, food: 8, blisters: 0, moleskin: 0, kits: 2, zeros: 0, zeroDays: 0, met: {}, past: {}, journal: [], logs: {}, look: null, mode: 'challenge', type: 'hiker', cash: 1500, cash0: 1500, fktStop: 0, fkt: null, bw: 0, bw0: 0, bwT: null, bwFood: 0, bonusKcal: 0, bwShown: 0, bwMark: 0, dog: null, dogOut: false, boxes: {}, legsMark: 0,
+  name: '', route: 'nobo', leg: 1, back: false, retraced: 0, start: J.DEFAULT_START.nobo, mpd: 16, gear: null, custom: [], waterCap: 3, gearFx: true, sick: 0, water: 3, food: 8, blisters: 0, moleskin: 0, kits: 2, zeros: 0, zeroDays: 0, met: {}, past: {}, journal: [], logs: {}, look: null, mode: 'challenge', type: 'hiker', cash: 1500, cash0: 1500, fktStop: 0, fkt: null, bw: 0, bw0: 0, bwT: null, bwFood: 0, bonusKcal: 0, bwShown: 0, bwMark: 0, dog: null, dogOut: false, boxes: {}, swap: null, legsMark: 0,
   pee: 15, poo: 10, gutP: 0, gutB: 0, needT: null, wLast: 3, fLast: 8, needMark: {}, eatDay: 0, eatN: {}, privies: 0, catholes: 0, lnt: 0, soil: 0, dirty: 0, damp: 0, washes: 0, picnics: 0,
   mice: 0, buzz: 0, buzzT: null, buzzPeak: 0, hang: 0, stumbleMi: 0, yellow: 0, aqua: 0, skips: [], offMi: 0, falls: 0, noRush: 0, parch: 0, spent: 0, chill: 0, collapses: 0, cid: '' });
 let S = fresh(), started = false, townScene = null, townWalk = null;
@@ -1049,7 +1050,7 @@ function makeCamp() {
 }
 function chooser() {
   const bed = bedOf(S), HOW = { tent: 'Pitch your', hammock: 'Hang your', tarp: 'Set up your', bivy: 'Roll out your', cowboy: '' }, far = (q) => (q.d < 2.5 ? 'right here' : `${Math.round(q.d * 3.28)} ft away`), L = Object.entries(sitesFound).sort((a, b) => (b[0] === bed.kind) - (a[0] === bed.kind));
-  $('arrive').innerHTML = `${chooserHead()}<div class="choices">${L.map(([k, q]) => { const n = k === 'cowboy' ? 'Cowboy camp under the sky' : `${HOW[k]} ${bedName(bed, k)}`; return q.why ? `<button disabled style="opacity:.5">${BEDS[k][0]} ${q.why}</button>` : `<button data-wc="${k}">${BEDS[k][0]} ${n} <small>(${far(q)})</small></button>`; }).join('')}<button data-wc="style">🎨 Change style and colors</button><button data-wc="no">⬅️ Not here</button></div>`;
+  $('arrive').innerHTML = `${chooserHead()}<div class="choices">${L.map(([k, q]) => { const n = k === 'cowboy' ? 'Cowboy camp under the sky' : `${HOW[k]} ${bedName(bed, k)}`; return q.why ? `<button disabled style="opacity:.5">${BEDS[k][0]} ${q.why}</button>` : `<button data-wc="${k}">${BEDS[k][0]} ${n} <small>(${far(q)})</small></button>`; }).join('')}<button data-wc="style">🎨 Change style and colors</button><button data-wc="no">⬅️ Not here</button></div>${canSwap(S) ? `<p><small>Want to sleep in something else? ${S.mode === 'peaceful' ? 'Change it in your pack 🎒 any time, or trade' : 'Trade'} 🤝 with hikers at camps, shelters and on the trail.</small></p>` : ''}`;
 }
 $('arrive').addEventListener('click', (ev) => {
   const k = ev.target.closest('[data-wc]')?.dataset.wc; if (!k) return;
@@ -1088,6 +1089,17 @@ function wildPanel() {
 const WILD_NIGHT = ['Nobody for miles. Two barred owls argue over your head until three.', 'An armadillo crashes through the palmettos like something ten times its size.', 'Frogs, then more frogs, then all the frogs. You sleep anyway.', 'You wake once to a sky full of stars and Spanish moss, and go straight back to sleep.'];
 
 /* ---------- shelters ---------- */
+// trading what you sleep in with the hikers at this shelter (swap.js)
+const swapHere = () => traders(S, `${active.data.m}|${Math.floor(S.day)}|${isEvening(S.hour) ? 1 : 0}`, active.social?.count || 0);
+function swapPanel(msg) {
+  const L = active.social?.count ? swapHere() : [], have = Gear.shelters(S).map((g) => Gear.shelterName(g.v).toLowerCase()).join(' and ');
+  $('arrive').innerHTML = `<h2>🤝 Trade shelters</h2>${msg ? `<p class="good">${msg}</p>` : ''}<p>You carry a <b>${have}</b>. A trade is one for one, no money.</p>${L.length ? '' : '<p>Nobody is here to trade with right now. Hikers come in for the night from about 4:30 pm.</p>'}
+    ${L.map((q) => `<p><b>${q.who}</b> has a <b>${Gear.shelterName(q.v).toLowerCase()}</b>. “${quote(q)}”</p><div class="choices">${deals(S, q).map((d) => `<button data-act="sw:${q.i}:${d.give}">${d.label}</button>`).join('')}</div>`).join('')}<div class="choices"><button data-act="back">⬅️ Back to the shelter</button></div>`;
+}
+function swapGo(i, give) {
+  const q = swapHere().find((x) => x.i === +i), done = q && trade(S, q, give); if (!done) return swapPanel();
+  trail.note(done.note); save(); swapPanel(done.msg);
+}
 function arrive() {
   const sh = active.data, d = dir();
   S.s = active.s - 2 * d;
@@ -1106,7 +1118,7 @@ function arrivePanel() {
   $('arrive').innerHTML = `<h2>${sh.n}</h2><p>Mile ${sh.m.toFixed(1)} · ${sh.e.toLocaleString()} ft · ${D.stateAt(sh.m)}${sh.off ? ' · on a blue-blazed side trail' : ''}</p>
     <p>${nx ? `Next: <b>${nx.n}</b>, ${gap.toFixed(1)} miles on${e ? ` (about ${fmtHours(gap / e.mph)} of hiking)` : ''}.` : 'The last camp on your hike.'}</p>
     <p>⚡${Math.round(S.energy)}% · 💧${S.water.toFixed(1)} L · 🥪${S.food.toFixed(1)} lb · ${clockText(S.hour)} · ${Math.round(tempNow)}°F</p>
-    <div class="choices">${S.type === 'fkt' ? '<button data-act="fnap">😴 Power nap (90 min)</button><button data-act="fsleep">🛌 Sleep 3 hours</button><button data-act="eat">🥪 Eat and continue</button>' : '<button data-act="sleep">🏕️ Stay the night</button><button data-act="cook">🍳 Eat, cook or make coffee</button>'}${S.type !== 'fkt' ? '<button data-act="fire">🔥 Hang out by the fire</button><button data-act="zero">🛋️ Take a zero day</button>' : ''}${pizzaBtn()}
+    <div class="choices">${S.type === 'fkt' ? '<button data-act="fnap">😴 Power nap (90 min)</button><button data-act="fsleep">🛌 Sleep 3 hours</button><button data-act="eat">🥪 Eat and continue</button>' : '<button data-act="sleep">🏕️ Stay the night</button><button data-act="cook">🍳 Eat, cook or make coffee</button>'}${S.type !== 'fkt' ? '<button data-act="fire">🔥 Hang out by the fire</button><button data-act="zero">🛋️ Take a zero day</button>' : ''}${canSwap(S) ? '<button data-act="swap">🤝 Trade shelters with a hiker</button>' : ''}${pizzaBtn()}
     ${trail.moments.buttons(sh)}<div class="pair"><button data-act="book">📖 Logbook</button><button data-act="fill">💧 Fill water</button><button data-act="wear">👕 Clothes</button>${active?.privy ? '<button data-act="privy">🚽 Privy</button>' : ''}${bearCountry(sh.m) && (S.gearFx === false || (Gear.has(S, 'bear') && S.gear.bear.v === 'hang')) ? `<button data-act="hang">${active.hung ? '✅ Food hung' : '🐻 Hang food'}</button>` : ''}</div>
     <button data-act="pass">🥾 ${S.water >= U.cap(S) - 0.05 ? 'Pass it by' : 'Walk on'}</button></div>`;
 }
@@ -1120,6 +1132,8 @@ $('arrive').addEventListener('click', (ev) => {
   if (act === 'hang') { active.hung = true; arrivePanel(); return; }
   if (act === 'fnap' || act === 'fsleep') { const h = act === 'fnap' ? 1.5 : 3; S.fktStop = (S.fktStop || 0) + h; S.hour = (S.hour + h) % 24; S.energy = Math.min(100, S.energy + (act === 'fnap' ? 22 : 55)); toast(act === 'fnap' ? 'Power nap' : 'Three hours of sleep', fktLine(), 5); arrivePanel(); return; }
   if (act === 'fire') { fireChat(); return; }
+  if (act === 'swap') { swapPanel(); return; }
+  if (act.startsWith('sw:')) { swapGo(...act.split(':').slice(1)); return; }
   if (act === 'cook') { kitchen(); return; }
   if (act === 'zero') { zeroAsk(); return; }
   if (act === 'z:eat' || act === 'z:rest') { zeroGo(act === 'z:eat'); return; }
@@ -2354,7 +2368,7 @@ async function boot() {
   if (TEST) {
     window.__game = { B: BUILD, A: BEAST, scene, D, cars, get hikers() { return hikers; },
       get shelter() { return active; }, get sites() { return sites; },
-      world, probe: { camp: () => active, makeCamp, bed: { bedOf, bedEditor }, spot: (k, r) => (k === 'hammock' ? hammockSpot(world, P.x, P.z, r) : tentSpot(world, P.x, P.z, r, k)), trees: (x, z, r) => world.standing(x, z, r), nearest: (x, z, r) => { const t = nearest(x, z, r); return t && { x: t.x, z: t.z, s: t.s }; }, path: (s) => D.pathPos(s, {}), ground: groundH, drawn: drawnH },
+      world, probe: { arrivePanel, camp: () => active, makeCamp, bed: { bedOf, bedEditor }, spot: (k, r) => (k === 'hammock' ? hammockSpot(world, P.x, P.z, r) : tentSpot(world, P.x, P.z, r, k)), trees: (x, z, r) => world.standing(x, z, r), nearest: (x, z, r) => { const t = nearest(x, z, r); return t && { x: t.x, z: t.z, s: t.s }; }, path: (s) => D.pathPos(s, {}), ground: groundH, drawn: drawnH },
       force: FORCE, atm: ATM, fx, creeks, get lakes() { return lakes; }, wildlife, get fauna() { return fauna; }, get water() { return water; }, hop, waterAt, flood, cine: { get k() { return cineK; }, input() { lastInput = t; }, idle() { lastInput = -99; } },
       get S() { return S; }, cfg, renderer, camera, trail, setup() { trail.setup(() => { rebase(); warm(); mode = 'hike'; show('title', false); show('hud'); }); }, mode: () => mode, start() { $('go').onclick(); },
       at(mi, o = {}) {
