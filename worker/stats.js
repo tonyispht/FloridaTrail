@@ -365,7 +365,7 @@ async function submitBoard(req, env, b) {
   if (mile > ((stats.hiked || 0) + (stats.yellow || 0)) * 1.15 + 80) return { ok: true };   // the mile has to be backed by miles walked or ridden
   const days = Math.min(Math.max(Math.round(Number(b.days) || 0), 0), 3000);
   const hrs = Math.min(Math.max(Number(b.hrs) || 0, 0), 72000);
-  const finished = b.finished === true && mile >= TRAIL - 8 && hrs >= 18 * 24 ? 1 : 0;   // nobody finishes in 18 days; the real record is 19.5
+  const finished = b.finished === true && mile >= TRAIL - 8 && hrs >= mile / 25 ? 1 : 0;   // nobody averages 25 mph: a record runner at full speed reaches about 20
   const mode = pick(b.mode, ['peaceful', 'challenge']), route = pick(b.route, ['nobo', 'sobo', 'flip']), type = pick(b.type, ['hiker', 'fkt']);
   const hidden = prev ? prev.hidden : 0;
   await env.DB.prepare(
