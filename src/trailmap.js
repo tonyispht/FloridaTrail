@@ -20,7 +20,7 @@ const LABELS = [[20, 'Big Cypress', -1], [118, 'Okeechobee', -1], [205, 'Kissimm
 // Puts the map in the page with zooming (mapzoom.js): tap, pinch, wheel, drag and the buttons beside it.
 export const openTrailMap = (cv, data) => mapZoom(cv, (v) => drawTrailMap(cv, data, v));
 
-export function drawTrailMap(cv, { s, dirN, shelters, towns, landmarks, states, startS, walked = [], metric, marks = [] }, v = { z: 1, x: 0, y: 0 }) {
+export function drawTrailMap(cv, { s, dirN, shelters, towns, landmarks, states, startS, walked = [], section, metric, marks = [] }, v = { z: 1, x: 0, y: 0 }) {
   const dpr = Math.min(2, window.devicePixelRatio || 1), B = { w: -87.7, e: -79.95, n: 31.12, s: 25.02 }, R = route(), kx = Math.cos(28.3 * Math.PI / 180);
   const W = Math.min((cv.closest('.modal')?.clientWidth || 436) - 36, 620, window.innerHeight * 0.62 * (B.e - B.w) * kx / (B.n - B.s)), scale = W / ((B.e - B.w) * kx), H = Math.round((B.n - B.s) * scale);
   const Z = v.z, cw = Math.round(W * dpr), ch = Math.round(H * dpr); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; } cv.style.width = W + 'px'; cv.style.height = H + 'px'; cv.style.borderRadius = '10px';
@@ -45,6 +45,7 @@ export function drawTrailMap(cv, { s, dirN, shelters, towns, landmarks, states, 
     g.strokeStyle = col; g.lineWidth = w; g.stroke();
   };
   line(0, D.TOTAL_M, 'rgba(240,232,200,.35)', 4);
+  if (section) line(section[0] * D.MI, section[1] * D.MI, 'rgba(255,210,122,.8)', 6);      // a section hike: the stretch you are out to walk
   const lo = Math.min(startS, s), hi = Math.max(startS, s);
   g.fillStyle = 'rgba(240,232,200,.4)';
   for (const h of shelters) { const [x, y] = at(h.m), w = close ? 1.6 * big : 1.4; if (seen(x, y)) g.fillRect(x - (close ? w / 2 : 0.6), y - (close ? w / 2 : 0.6), w, w); }

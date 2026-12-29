@@ -1,6 +1,7 @@
 // Which way you're hiking, what day it is on the trail, and what that does to sun, weather, leaves and water levels in Florida.
 // Pure functions: no rendering, no DOM.
 import { dayNow } from './days.js';
+import { secOf } from './section.js';
 export const ROUTES = { nobo: 'Northbound: Big Cypress to Fort Pickens', sobo: 'Southbound: Fort Pickens to Big Cypress' };
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 export const CENTRAL = 881.45;                    // the Apalachicola River: Central Time to the west
@@ -8,9 +9,9 @@ export const CENTRAL = 881.45;                    // the Apalachicola River: Cen
 // the way you are walking: the route's direction, reversed if you have turned around (S.back)
 export const dirOf = (S) => (S.route === 'sobo' ? -1 : 1) * (S.back ? -1 : 1);
 export const HF = 0;                              // no flip-flop here (anymile.js asks)
-export const startMile = (route, total) => (route === 'sobo' ? total : 0);
-export const progress = (S, mile, total) => (S.route === 'sobo' ? total - mile : mile);                 // miles of trail completed
-export const doneSpan = (S, mile, total) => (S.route === 'sobo' ? [mile, total] : [0, mile]);           // the completed stretch, for the progress bar
+export const startMile = (route, total, sec) => (sec ? (route === 'sobo' ? sec.b : sec.a) : route === 'sobo' ? total : 0);
+export const progress = (S, mile, total) => (S.sec ? Math.max(0, S.route === 'sobo' ? S.sec.b - mile : mile - S.sec.a) : S.route === 'sobo' ? total - mile : mile);                 // miles of trail completed
+export const doneSpan = (S, mile, total) => (secOf(S) ? (S.route === 'sobo' ? [Math.min(mile, S.sec.b), S.sec.b] : [S.sec.a, Math.max(mile, S.sec.a)]) : S.route === 'sobo' ? [mile, total] : [0, mile]);           // the completed stretch, for the progress bar
 export const mileAtProgress = (route, p, total) => (route === 'sobo' ? total - p : p);
 
 /* ---------- calendar ---------- */
