@@ -210,7 +210,7 @@ ${BACKEND ? `
       Object.assign(t, rest, { bedPack: 1, preset: preset || '', name: tidy($('su_name').value) || 'Tester', type: kind, cash: v.mode === 'peaceful' ? 0 : kind === 'fkt' ? 0 : cash, cash0: cash, fktStop: 0, leg: 1, back: false, retraced: 0, s: J.startMile(v.route, TOTAL) * MI });
       t.sec = null; if (v.sec) { startSection(t, v.sec, v.route); t.s = secMile(v.sec, v.route) * MI; }
       if (kind === 'fkt') { Gear.preset(t, 'fkt'); t.look = fktLook(t.look); t.fkt = { t0: 0 }; t.hikerSec = 0; t.fktStop = 0; t.food = 4; }
-      t.water = t.waterCap; if (kind !== 'fkt') t.food = f.days * 2;
+      Gear.ensure(t); Gear.charged(t); t.water = t.waterCap; if (kind !== 'fkt') t.food = f.days * 2;
       t.dog = dog && dog !== 'none' ? { kind: dog } : null; t.dogOut = false;
       G.shareName?.(); closeSheet();
       note(`${t.name}${kind === 'fkt' ? ', a fastest-known-time runner,' : ''} set out ${v.sec ? `on a section hike: ${v.sec.n}` : v.route === 'sobo' ? 'from Fort Pickens, heading for the swamp' : 'north from Oasis, into Big Cypress'}.`);
@@ -514,8 +514,8 @@ ${BACKEND ? `
   function crewStop(e, T) {
     const st = S(), name = T.name || e.name;
     ask('🚐 Crew at ' + esc(T.cross), `<p>Your crew is waiting by the van with food, water and dry socks. Every minute here counts on the clock.</p><p>🥪 ${st.food.toFixed(1)} lb · 💧 ${st.water.toFixed(1)} L · ⚡ ${Math.round(st.energy)}% · 🦶 ${Math.round(100 - st.blisters)}%</p>`, [
-      ['🍝 Quick refuel (6 minutes)', () => { st.food = FOOD_CAP[2]; st.hunger = 0; U.fill(st, 99, false); st.energy = Math.min(100, st.energy + 18); st.fktStop = (st.fktStop || 0) + 0.1; note(`Crew stop at ${T.cross}: refuelled in six minutes.`); done(['Refuelled', 'six minutes at the van']); }],
-      ['🧦 Refuel and change socks (12 minutes)', () => { st.food = FOOD_CAP[2]; st.hunger = 0; U.fill(st, 99, false); st.energy = Math.min(100, st.energy + 22); U.rest(st, 45); st.fktStop = (st.fktStop || 0) + 0.2; note(`Crew stop at ${T.cross}: new socks and a fast meal.`); done(['Fresh socks', 'twelve minutes']); }],
+      ['🍝 Quick refuel (6 minutes)', () => { G.field.plugIn(); st.food = FOOD_CAP[2]; st.hunger = 0; U.fill(st, 99, false); st.energy = Math.min(100, st.energy + 18); st.fktStop = (st.fktStop || 0) + 0.1; note(`Crew stop at ${T.cross}: refuelled in six minutes.`); done(['Refuelled', 'six minutes at the van']); }],
+      ['🧦 Refuel and change socks (12 minutes)', () => { G.field.plugIn(); st.food = FOOD_CAP[2]; st.hunger = 0; U.fill(st, 99, false); st.energy = Math.min(100, st.energy + 22); U.rest(st, 45); st.fktStop = (st.fktStop || 0) + 0.2; note(`Crew stop at ${T.cross}: new socks and a fast meal.`); done(['Fresh socks', 'twelve minutes']); }],
       ['🏃 Run through the aid station', () => { U.fill(st, 1, false); done(['Waved at the crew', 'no time lost']); }]
     ]);
   }
@@ -538,11 +538,11 @@ ${BACKEND ? `
         [toiletLabel(), () => { useToilet(); G.passTime(0.15); redraw(TOILET[Math.floor(Math.random() * TOILET.length)]); }],
         ['🩹 Buy moleskin', () => { st.kits = Math.min(6, st.kits + 3); redraw('Three patches in the hip belt.'); }],
         ['🛏️ Stay the night (zero the legs)', () => {
-          st.nights++; st.energy = 100; st.sick = 0; U.rest(st, 45); st.zeros++; st.hour = 7.5; st.day++; st.wet = 0;
+          G.field.plugIn(); st.nights++; st.energy = 100; st.sick = 0; U.rest(st, 45); st.zeros++; st.hour = 7.5; st.day++; st.wet = 0;
           note(`Stayed in ${e.name}. Shower, laundry, a real bed.`); getUp(st, () => redraw('Clean socks. You feel almost human.'));
         }],
         ...(st.type === 'fkt' ? [] : [['🛋️ Take a zero day (two nights, a whole day off)', () => {
-          st.nights += 2; st.energy = 100; st.sick = 0; U.rest(st, 90); st.zeros += 2; st.zeroDays = (st.zeroDays || 0) + 1; st.hour = 7.5; st.day += 2; st.wet = 0; st.spent = st.parch = st.chill = 0;
+          G.field.plugIn(); st.nights += 2; st.energy = 100; st.sick = 0; U.rest(st, 90); st.zeros += 2; st.zeroDays = (st.zeroDays || 0) + 1; st.hour = 7.5; st.day += 2; st.wet = 0; st.spent = st.parch = st.chill = 0;
           note(`Took a zero in ${e.name}. No miles, no regrets.`); getUp(st, () => { relieved(st); redraw('A whole day off. Your feet have forgiven you.'); });
         }]]),
         ['🥾 Back to the trail', () => { U.fill(st); done(['Back on the orange blazes']); }]
@@ -722,12 +722,12 @@ ${BACKEND ? `
   }
   function refresh() { const el = $('pk_rows'); if (el && !$('sheet').classList.contains('hidden')) el.innerHTML = packRows(); }
   function packSheet(msg) {
-    const st = S(), plug = G.field.packAct(); Food.tidy(st);
+    const st = S(), plugs = G.field.packActs(); Food.tidy(st);
     sheet(`<h2>🎒 ${esc(you())}’s pack</h2>${msg ? `<p class="good">${msg}</p>` : ''}<div id="pk_rows">${packRows()}</div>${calm() || !Object.keys(st.pantry).length ? '' : `<details><summary>🥪 In the food bag</summary><p>${Object.entries(st.pantry).map(([k, n]) => `${Food.FOODS[k].n} ×${n}`).join(' · ')}</p></details>`}
-      <div class="choices">${plug ? `<button data-s="plug">${plug.label}</button>` : ''}<button data-s="gear" class="primary">Change what you carry</button><button data-s="eat">🥜 Eat a snack (0.4 lb)</button><button data-s="skin"${st.kits ? '' : ' disabled'}>🩹 Treat feet with moleskin</button>
+      <div class="choices">${plugs.map((p, i) => `<button data-s="plug${i}">${p.label}</button>`).join('')}<button data-s="gear" class="primary">Change what you carry</button><button data-s="eat">🥜 Eat a snack (0.4 lb)</button><button data-s="skin"${st.kits ? '' : ' disabled'}>🩹 Treat feet with moleskin</button>
       <button data-s="dump">Pour out a liter</button><button data-s="leave">Leave 2 lb of food behind</button>${st.tram?.length ? '<button data-s="friends">🤝 Hiking partners</button>' : ''}<button data-s="close">Close</button></div>`);
     sacts = {
-      plug: () => packSheet(plug.go()),
+      ...Object.fromEntries(plugs.map((p, i) => ['plug' + i, () => packSheet(p.go())])),
       friends: () => { closeSheet(); moments.friends(); },
       gear: () => gearSheet(st, (html) => (sheet(html), sacts), { onClose: () => { G.save(); packSheet(); } }),
       eat: () => packSheet(U.eat(st, 0.4, 18) ? 'Trail mix. Better already.' : 'The food bag is empty. Find a town.'),
