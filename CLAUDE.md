@@ -291,3 +291,6 @@ The account must stay on the free plan: D1 allows 5 million rows read and 100,00
 - **Hanging food** is offered at every camp and shelter, also without a hang bag (then 75% as good), and comes first on the bedtime card.
 - 👀 `#roadBtn` / key L beside a road = look left, right and back. Drivers brake; hikers cannot be run over. ☰ > World > Slow for sights: `paceNow()` instead of `cfg.pace` for anything that moves the hiker.
 - **Places round a fire** (owner's report: a camper stood inside his hiker): `social.js` `settle`, `clearOf(seat)`: campers arrive one by one, so your seat is reserved, and walkers go round people and the fire. Bars at the bottom hide while a card is open: `#visitBar` too.
+
+## Trailhead, the public page of all four games (2026-12-29, owner's wish)
+- https://tonyispht.github.io/AppalachianTrail/trailhead/ lives in the **AppalachianTrail** repo (`trailhead/`). **Owner's rule: with every push of new updates to this game, update it in the same turn**: an entry at the top of `trailhead/updates.json`, `upto`, a picture for a new feature, and the numbers in `trailhead/stats.json`. How: section "Trailhead" in that repo's CLAUDE.md. Keep this game's `news.json` right too, because the page reads it.
