@@ -258,3 +258,21 @@ The account must stay on the free plan: D1 allows 5 million rows read and 100,00
 - **No bar over an open panel** (2026-12-28, a player's report): `#waveBar` (hike with, wave, talk, emojis) lay on the same layer as the panels and covered their buttons. It is hidden while any `.modal`, `#event`, `#arrive`, `#camp` or the creator is open and comes back when that closes (rule beside `#watchBar` in page.html). **Give any new floating bar the same rule.**
 - **Washing clothes wherever there is water** (2026-12-28, a player's report: no washing in the Smokies): it was offered at creeks only, and the trail through the Smokies has none for 49 miles, just shelter springs; under 36°F it vanished without a word. Now every source counts (`washable` in breaks.js; not caches, cattle tanks or swamp), and shelters and camps with water have 🧺 in their panel (`washBtn` in main.js). At a spring or shelter it is done in a bag, away from the water (`bag`). Cold water only costs energy.
 - **Check-ins** (2026-12-29, saves free-plan requests; the same in all four trail games): the player ping goes out every 60 s (was 30) and the leaderboard post every 2 minutes (was 1). The server counts a player as online for 2 minutes, so do not go slower than 60 s.
+
+## Real gear and the small daily business of a long hike (2026-12-29, brought over from the A.T. game)
+- `field.js`, `food.js`, `ukulele.js`, `bearhang.js`, `dixie.js`, `fullscreen.js`, `statwords.js`, `flight.js`, `birds.js`, `rush.js` are the same files in all four trail games; the A.T. repo's CLAUDE.md explains them. What is different on this trail is in `src/local.js` (norovirus months, places, words, dew) and `src/bearstore.js` (which camps have a bear box).
+- **Status bars** (`meters()` in main.js): ten small cells that must fit one row at 320 px and two columns of 44 px in landscape. `news.json`: every update with something new for players gets an entry at the top, never anything only the owner can use, and never Dixie (she is a surprise; a real person, so no invented quotes and no ad pictures with her).
+
+## Flying like in Born To Live (2026-12-29, owner's wish; `src/flight.js`, `src/rush.js`, `src/birds.js` are the same files in all four games)
+- The bird flies forward by itself and the stick only steers; let go and it levels out (`F.pt` climb wanted, `F.yv` turning speed). A dive gathers speed the longer it lasts (`top` in `FLY`, peregrine 104 m/s), pulling up keeps most of it. Over the ground never faster than `FASTEST` (75 m/s), because the land has to keep up. It never flies into the ground; keep going down and it slows and lands.
+- ⚡ in `#beastBar` (`data-fly="boost"`), 🏃, Shift, R: hold for speed, tap to keep it on (`boostKept`). Hover is the button at the bottom left (`#walk`). ☰ > World > Flying stick turns up and down round; the choice is Born To Live's own key `btl.flyinv`.
+- `F.rush` 0..1 = how fast it feels for this bird: motion blur (post.js `mb mc rb`, the bird stays sharp through `mc`), streaks, vapour from the wing tips (`beast.tip`) and one ring of cloud (`F.bang`) in rush.js, wind (`audio.rush`), wider view, a little shaking. All in `speedLook()` in main.js.
+
+## Full screen button and the small view (2026-12-29, owner's wishes)
+- `src/fullscreen.js` (same file in all four games): `#fsBtn` at the right edge; not made where a browser cannot do it (iPhone). It moves down when the owner's buttons are there.
+- Tapping the mile number (small view) keeps the status bars on screen.
+
+## Owner statistics (2026-12-29; `src/telemetry.js`, `src/statwords.js`, `src/dashboard.js`)
+- `resume` was sent before the hike had started, so its `at` was always 0: that is why everybody "came back at mile 0". `homeHike()` in main.js now gives the player's own hike, also before Continue and during a visit. Read miles with `mileOf()` (statwords.js), which is right for old lines too.
+- One session per tab, also over reloads (10 minutes), one `resume` per session, the game version `v` with every event. `marks()` compares the hike with `S.mk` once a minute and sends `milestone` events (100 miles, state, section, first selfie and so on).
+- Server: session length counts at most 75 s per stored ping (tabs left open used to give days), `gp_sessions.mile` is the latest mile, "how far" counts hikers on the board by miles made.
