@@ -1,8 +1,8 @@
 {
  "id": "./",
- "name": "Florida Trail: A Thru-Hike",
- "short_name": "Florida Trail",
- "description": "Walk all 1,111.9 miles of the Florida Trail.",
+ "name": "Miles From Home: Florida Trail",
+ "short_name": "Miles From Home",
+ "description": "Walk the Florida Trail and America’s other great long trails as a character you made yourself. Free, in your browser.",
  "start_url": "./",
  "scope": "./",
  "display": "fullscreen",
