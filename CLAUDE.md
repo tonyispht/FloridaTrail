@@ -305,3 +305,4 @@ The account must stay on the free plan: D1 allows 5 million rows read and 100,00
 ## Easy to read: elevation map and status bar (2026-12-29, a player's request; same in all four games)
 - `#profile` is drawn nearly solid (`drawProfile`: dark ground .86, solid hill, bright ridge line, ringed dot) and never gets a CSS opacity below 1. In `meters()` the icon stands above its number; sideways phones keep it beside the number.
 - **The bottom stack is taller now: `--up` (142px upright, 176px on a computer, 50px sideways, 112px in the air) keeps the arrows and round buttons above it.** Change the bar's height and `--up` together.
+- `#waveBar` (wave, talk, hike together, emoji) stays on one row on a computer (up to 900px wide): a player's request, and no row of its own for the emoji button.
