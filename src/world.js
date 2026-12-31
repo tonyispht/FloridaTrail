@@ -234,6 +234,7 @@ function trunkR(v) { const a = []; const P = v.lods[0][0].geo.attributes.positio
 
 // something that never moves: three need not work out its place again every frame
 const fixed = (m) => { m.updateMatrix(); m.matrixAutoUpdate = false; m.matrixWorldNeedsUpdate = true; return m; };
+const markTint = (x, z) => { const a = hash2(Math.round(x * 7), Math.round(z * 7)), b = hash2(Math.round(x * 7) + 5, Math.round(z * 7)); return [0.78 + a * 0.4, 0.82 + a * 0.2 + b * 0.16, 0.8 + b * 0.22]; };      // a marked tree always has the same color, close by and as a picture far off
 export class World {
   constructor(scene, farScene, T, renderer, quality) {
     this.scene = scene; this.farScene = farScene;
@@ -280,7 +281,7 @@ export class World {
     this.far = new THREE.Mesh(gf, this.M.far); this.far.frustumCulled = false; farScene.add(this.far);
     // distant trees: baked pictures of the trees above, lit live. near = the grown trees past their last level, wide = the woods beyond
     this.bake = bakeTrees(renderer, F.S, this.M, quality === 'high' || quality === 'ultra' ? 2048 : 1536);
-    this.bake.shed = ['baldcypress', 'pondcypress', 'maple', 'turkeyoak'].flatMap((n) => F.S[n].v.map((v) => v.cell));      // the ones that drop their leaves
+    this.bake.shed = ['baldcypress', 'pondcypress', 'maple', 'turkeyoak', 'cypresstrunk'].flatMap((n) => F.S[n].v.map((v) => v.cell));      // the ones that drop their leaves
     this.M.impostor = impostorMaterial(this.bake);
     const card = (cap) => {
       const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -505,7 +506,10 @@ export class World {
       if (n === 'palmetto') { s *= hb === H.dryprairie ? 0.72 : 1.02; if (burnt) s *= 0.7; }
       stand(n, x, h - 0.03, z, d, R() * 7, s, s * (n === 'knee' ? 0.7 + R() * 0.8 : 1), 0, 0);
     });
-    if (outer) return;
+    // the marked trees stand in the far patches too (as pictures): before this they shrank into the ground past 30 m and grew out of it as you came near (AT-16)
+    const markAt = (p, nx) => { const l = Math.hypot(nx.x - p.x, nx.z - p.z) || 1, fx = (nx.x - p.x) / l, fz = (nx.z - p.z) / l, hb = habXZ(p.x, p.z), i2 = {}, sd = hash2(Math.round(p.s / 4), 9) < 0.5 ? -1 : 1, lat = p.k === 2 ? -2.1 : p.k === 5 ? sd * 3 : p.k ? sd * 2.6 : sd * 1.55, x = p.x + fx * 2 - fz * lat, z = p.z + fz * 2 + fx * lat; if (onPad(x, z, 0.2)) return null;
+      const h = groundH(x, z, i2), wood = p.k === 0 && !isle && ![H.marsh, H.wetprairie, H.dryprairie, H.dune, H.saltmarsh, H.pasture, H.water, H.urban, H.pondgrass, H.shallows].includes(hb); return { x, h, z, wood, tr: hb === H.cypress || (hb === H.swamp && i2.w > h) ? 'cypresstrunk' : PINY.has(hb) ? 'pinetrunk' : 'trunk' }; };
+    if (outer) { for (let q = 0; q < pts.length - 1; q++) { const p = pts[q]; if (p.k || p.b || Math.round(p.s / 4) % 14 || p.x < x0 || p.x >= x0 + CH || p.z < z0 || p.z >= z0 + CH || onRoad(p.x, p.z)) continue; const m = markAt(p, pts[q + 1]); if (m?.wood) add(m.tr, m.x, m.h - 0.05, m.z, 0, 1, 1, 0, 0, markTint(m.x, m.z)); } return; }
     scatter(0.98 * (lush ? 0.88 : 1), (x, h, z, d, side, ps, dep, sd, wy, k) => {
       if (onPad(x, z, 0) || dep > 0.95) return;
       const [hb, F] = at0(x, z), patch = noise2(x * 0.11 + 40, z * 0.11);
@@ -546,9 +550,8 @@ export class World {
       if (p.k === 2 && u % 14 === 0 && !p.b) { const [x, h, z] = at(0, -3.4 - (hash2(u >> 7, 2) > 0.5 ? 17 : 0)); if (!onPad(x, z, 1)) add('upole', x, h, z, heading, 1, 1); }
       if (p.b) continue;
       if (u % (p.k ? 40 : 14) === 0) {                                         // two by six inches of orange paint: on a tree in the woods, on a post in the open
-        const wood = p.k === 0 && !isle && ![H.marsh, H.wetprairie, H.dryprairie, H.dune, H.saltmarsh, H.pasture, H.water, H.urban, H.pondgrass, H.shallows].includes(hb), sd = hash2(u, 9) < 0.5 ? -1 : 1, [x, h, z] = at(2, p.k === 2 ? -2.1 : p.k === 5 ? sd * 3 : p.k ? sd * 2.6 : sd * 1.55); if (onPad(x, z, 0.2)) continue;
-        const tr = hb === H.cypress || (hb === H.swamp && i2.w > h) ? 'cypresstrunk' : PINY.has(hb) ? 'pinetrunk' : 'trunk';
-        add(wood ? tr : 'post', x, h - 0.05, z, 0, 1); const rd = wood ? (tr === 'cypresstrunk' ? 0.2 : 0.172) : 0.085; for (const f of [1, -1]) add('blaze', x + Math.sin(heading) * rd * f, h + (tr === 'cypresstrunk' && wood ? 1.75 : 1.45), z + Math.cos(heading) * rd * f, heading + (f < 0 ? Math.PI : 0), 1, 1, 0, 0, [1, 1, 1]);
+        const m = markAt(p, nx); if (!m) continue; const { x, h, z, wood, tr } = m;
+        add(wood ? tr : 'post', x, h - 0.05, z, 0, 1, 1, 0, 0, wood ? markTint(x, z) : undefined); const rd = wood ? (tr === 'cypresstrunk' ? 0.2 : 0.172) : 0.085; for (const f of [1, -1]) add('blaze', x + Math.sin(heading) * rd * f, h + (tr === 'cypresstrunk' && wood ? 1.75 : 1.45), z + Math.cos(heading) * rd * f, heading + (f < 0 ? Math.PI : 0), 1, 1, 0, 0, [1, 1, 1]);
       }
     }
   }
