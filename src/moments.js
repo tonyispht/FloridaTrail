@@ -99,9 +99,9 @@ export function makeMoments(X) {
     if (calm()) return tram(miles);
     s.shoeMi = (s.shoeMi || 0) + miles; warnAt('shoe', s.shoeMi, 400, '👟 Your shoes are done', 'the tread is gone and the sides are blowing out. New ones at an outfitter, or by mail'); warnAt('shoe2', s.shoeMi, 520, '👟 Toe through the mesh', 'worn-out shoes blister your feet faster');
     s.smell = Math.min(100, (s.smell || 0) + miles * (G.rain() > 0.4 ? 0.3 : 1.1)); warnAt('smell', s.smell, 70, '🦨 You smell amazing', 'day hikers can tell you are coming before they see you');
-    if (tickSeason() && !s.tickOn && Math.random() < miles * 0.008 * (G.roaming ? 2.5 : 1)) s.tickOn = abs() + 0.001;
+    if (tickSeason() && !s.tickOn && Math.random() < miles * 0.008 * (G.roaming ? 2.5 : 1) * (s.gear?.bugs?.on ? 0.35 : 1)) s.tickOn = abs() + 0.001;
     if (s.lymeAt && !s.lyme && s.day >= s.lymeAt) { s.lyme = 1; s.lymeAt = 0; note('Fever, aches and a spreading red rash. This could be Lyme.'); G.toast('🤒 Fever, aches and a spreading rash', 'it could be Lyme disease. See a doctor in the next town', 10); }
-    const fl = flySeason() && G.night() < 0.4 && G.rain() < 0.3 ? 1 : 0; if (fl && !s.flies) G.toast('🦟 Mosquitoes', 'they found you. Long sleeves, or walk faster', 6); s.flies = fl;
+    const fl = flySeason() && G.night() < 0.4 && G.rain() < 0.3 ? 1 : 0; if (fl && !s.flies && !s.gear?.bugs?.on) G.toast('🦟 Mosquitoes', 'they found you. Long sleeves, or walk faster', 6); s.flies = fl && s.gear?.bugs?.on ? 0 : fl;
     tram(miles);
   }
   function morning() {                                   // after a night at a shelter; returns a line for the camp panel

@@ -43,7 +43,7 @@ export function logbook(mile) {
 }
 
 // encounters are tied to places, so each stretch of trail holds the same surprises on every visit
-const rate = { hiker: [7.5, 0.72], magic: [24, 0.7], fork: [20, 0.6], bear: [22, 0.6], gator: [9, 0.6] };
+const rate = { hiker: [7.5, 0.72], magic: [16, 0.7], fork: [20, 0.6], bear: [22, 0.6], gator: [9, 0.6] };
 export const bearCountry = (m) => m < 61 || (m > 393 && m < 481) || (m > 585 && m < 614) || (m > 735 && m < 870) || (m > 945 && m < 1080);      // Big Cypress, Ocala, Osceola, Apalachicola and Eglin hold Florida's black bears
 const gatorCountry = (m) => (m > 2 && m < 98) || (m > 146 && m < 300) || (m > 338 && m < 368) || (m > 737 && m < 803);
 export function encounters(total) {
