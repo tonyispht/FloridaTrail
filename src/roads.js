@@ -10,6 +10,8 @@ import { roadsAt, buildingsAt, cached } from './osm.js';
 import { ambientAsphalt } from './textures.js';
 
 let roadTex, signCache = new Map();
+// a track or a service road: nobody walks a shoulder there
+const small = (e) => e.dirt || /^(track|service|unknown|living_street)$/.test(e.cls || '');
 export function roadTexture() {
   if (roadTex) return roadTex;
   const W = 128, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
