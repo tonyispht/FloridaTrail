@@ -39,7 +39,7 @@ export function makeMaterials(T) {
   const wind = (sh, amt) => {
     sh.uniforms.uGndR = uGndR; sh.uniforms.uEdgeR = uEdgeR;
     // a prevailing wind with gust fronts that sweep across the forest: whole bands of trees lean together, then ease back
-    sh.vertexShader = LOD_V.replace('attribute', 'uniform float uTime, uWind, uLodK; uniform vec2 uWindDir; varying vec3 vRest;\nattribute vec4 aGrow; attribute') + '\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.vertexShader = LOD_V.replace('attribute', 'uniform float uTime, uWind, uGust, uLodK; uniform vec2 uWindDir; varying vec3 vRest;\nattribute vec4 aGrow; attribute') + '\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       // the leaf's position before the wind moves it: the seasonal leaf-fall and snow patterns hash this, so they stay put while the foliage sways
       vRest = (modelMatrix*vec4(position,1.0)).xyz;
       #ifdef USE_INSTANCING
@@ -51,7 +51,7 @@ export function makeMaterials(T) {
       transformed *= vSize;
       float sway = clamp(length(position.xz)*0.3+position.y*0.07, 0.0, 1.3);
       float ph = uTime*1.25 + ipw.x*0.31 + ipw.z*0.23 + position.x*0.8 + position.z*0.7;
-      float gp = dot(ipw.xz, uWindDir)*0.035 - uTime*(0.8 + uWind*1.3);
+      float gp = dot(ipw.xz, uWindDir)*0.035 - uGust;
       float gust = pow(max(0.5 + 0.5*sin(gp) * (0.65 + 0.35*sin(gp*0.41 + ipw.x*0.004)), 0.0), 1.6);
       float W = (0.55 + 1.0*uWind) * (0.5 + 1.1*gust);
       vec2 wd = uWindDir, wn = vec2(-wd.y, wd.x);
@@ -222,7 +222,7 @@ export function makeMaterials(T) {
         diffuseColor.rgb *= surf*(0.86+0.28*gn(w*0.06));
         gN = gNr; gRough = 0.98 - 0.2*wr - 0.45*mud - 0.12*pave;
         if (uDapple > 0.001) {                               // small sun patches through the leaves, shimmering in the wind
-          vec2 dq = w + uWindDir*uTime*0.28;
+          vec2 dq = w + uWindAt*0.28;
           float dap = gn(dq*2.1)*0.55 + gn(dq*5.3 - uTime*0.15)*0.3 + gn(dq*11.0 + uTime*0.4)*0.15;
           diffuseColor.rgb *= 1.0 - uDapple*0.12 + uDapple*0.36*smoothstep(0.52,0.7,dap);
         }
@@ -325,7 +325,7 @@ export function makeMaterials(T) {
           diffuseColor.rgb *= mix(1.0, (0.62+0.76*smoothstep(0.4,0.6,gn(vP.xz*0.3)))*(0.8+0.4*gn(vP.xz*0.07+4.0)), stony); }`)
       .replace('#include <normal_fragment_maps>', `if (cw > 0.01) { vec2 e = vec2(1.4,0.0); vec2 gd2 = vec2(crowns(vP.xz+e.xy)-cr, crowns(vP.xz+e.yx)-cr)*cw*3.4; normal = normalize(normal - (viewMatrix*vec4(gd2.x,0.0,gd2.y,0.0)).xyz); }`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
-        if (seaK > 0.001) { vec3 V = normalize(cameraPosition - vP); float wa = gn(vP.xz*0.11 + uWindDir*uTime*0.25), wb = gn(vP.xz*0.031 - uWindDir*uTime*0.1); vec3 N = normalize(vec3((wa-0.5)*0.10, 1.0, (wb-0.5)*0.10)); float F = 0.03 + 0.97*pow(1.0-max(dot(N,V),0.0),5.0); vec3 R = reflect(-V,N); R.y = abs(R.y); float day = 0.1 + 0.9*(1.0-uNight);
+        if (seaK > 0.001) { vec3 V = normalize(cameraPosition - vP); float wa = gn(vP.xz*0.11 + uWindAt*0.25), wb = gn(vP.xz*0.031 - uWindAt*0.1); vec3 N = normalize(vec3((wa-0.5)*0.10, 1.0, (wb-0.5)*0.10)); float F = 0.03 + 0.97*pow(1.0-max(dot(N,V),0.0),5.0); vec3 R = reflect(-V,N); R.y = abs(R.y); float day = 0.1 + 0.9*(1.0-uNight);
           vec3 wc = mix(diffuseColor.rgb*day*(0.75+0.5*wb), skyBase(R), clamp(F*0.9,0.0,0.88)); wc += uSunCol*pow(max(dot(R,uSunDir),0.0), 90.0)*0.8*(1.0-uNight)*step(0.45,wa); gl_FragColor.rgb = mix(gl_FragColor.rgb, wc, seaK); }`);
   });
   M.mid = distant('mid', uHole, 14, 4);
