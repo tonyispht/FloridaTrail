@@ -340,7 +340,7 @@ ${BACKEND ? `
         [`🌭 Chili cheese dogs (${usd(9)})`, () => { if (!pay(9)) return hub('Not enough cash.'); lk = 'meal'; st.energy = Math.min(100, st.energy + 25); st.bonusKcal = (st.bonusKcal || 0) + 900; G.passTime(0.4); G.eat('chili'); hub((st.eatN?.chili || 0) > 1 ? 'More chili dogs. Your stomach makes a sound you have never heard before.' : 'Two chili cheese dogs with onions. Glorious. Possibly a mistake.'); }],
         [`🍽️ All-you-can-eat buffet (${usd(18)})`, () => { if (!pay(18)) return hub('Not enough cash.'); lk = 'meal'; st.energy = 100; st.meals++; st.bonusKcal = (st.bonusKcal || 0) + 3000; G.passTime(1.3); G.eat('buffet'); note(`Hit the all-you-can-eat buffet in ${name}. The staff looked worried.`); hub('Four plates of fried chicken, mac and cheese, greens, cornbread and a pudding you could not identify. The staff look worried.'); }],
         [toiletLabel(), () => { useToilet(); G.passTime(0.15); hub(st.soil ? 'Better. Now for those clothes: a hostel has laundry.' : TOILET[Math.floor(Math.random() * TOILET.length)]); }],
-        ...(G.real.again(), G.field.town({ hub, pay, usd, name })),
+        ...(G.real.again(), G.real.townRows(e.m, hub)), ...G.field.town({ hub, pay, usd, name }),
         ['🛏️ Find a bed or a campsite', () => lodging()],
         ...moments.town(e, T, { hub, pay, usd, name, cap }),
         ...(T.outfit ? [[`🏬 ${esc(T.outfit[0])}`, () => outfitter()]] : []),
