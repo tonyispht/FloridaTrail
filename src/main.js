@@ -1000,6 +1000,13 @@ async function usePrivy(pv) {
   bathEnd(bath.after);
   toast('Much better', 'onward', 3);
 }
+// the yellow spot in the snow (a player's wish, AT-56): it spreads while you stand there and stays as long as the other marks
+function yellowSnow(x, z, yaw) {
+  if (ATM.uSnow.value < 0.3) return null; const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); for (let i = 0; i < 9; i++) { const a = i * 2.4, r = i ? 9 + (i % 3) * 3 : 0, X = 32 + Math.cos(a) * r, Y = 32 + Math.sin(a) * r, q = g.createRadialGradient(X, Y, 1, X, Y, i ? 13 : 19); q.addColorStop(0, 'rgba(236,196,40,.85)'); q.addColorStop(0.6, 'rgba(240,206,70,.5)'); q.addColorStop(1, 'rgba(244,222,120,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const geo = new THREE.PlaneGeometry(0.84, 0.84, 12, 12), A = geo.attributes.position, cx = x + Math.sin(yaw) * 0.62, cz = z + Math.cos(yaw) * 0.62, y0 = drawnH(cx, cz); for (let i = 0; i < A.count; i++) { const u = A.getX(i), v = A.getY(i) * 1.25, px = u * Math.cos(yaw) + v * Math.sin(yaw), pz = -u * Math.sin(yaw) + v * Math.cos(yaw); A.setXYZ(i, px, drawnH(cx + px, cz + pz) - y0 + 0.012, pz); } geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })); m.position.set(cx, y0, cz); m.receiveShadow = true; m.material.opacity = 0; scene.add(m); bathMarks.push(m); if (bathMarks.length > 6) bathMarks.shift().removeFromParent(); return m;
+}
+const SNOW_LINE = ['You try to write your name. You run out after two letters.', 'You aim for a heart. It looks more like a potato.', 'Now everybody will know which snow not to eat.', 'Steam rises. The snow turns yellow. Nature is beautiful.'];
 async function pee() {
   const from = here3();
   let spot = from, yaw = roam ? -roam.yaw : 0;
@@ -1013,8 +1020,8 @@ async function pee() {
     spot = { x: from.x + Math.sin(a) * l, z: from.z + Math.cos(a) * l }; spot.y = groundH(spot.x, spot.z); yaw = a; bathPanel('🌲 Away from camp', '<p>You pick a tree well away from the tent.</p>'); await bathWalk([from, spot]);
   } else yaw = playerYaw ?? 0;
   bathSpot = { ...spot, yaw };
-  bathPanel('🌲 Ahh', `<p>${pick(TREE_LINE)}</p>`);
-  await bathWait(2.5); addHours(0.05); S.pee = 0;
+  const spotty = yellowSnow(spot.x, spot.z, yaw); if (spotty) pitchOff = Math.min(pitchOff, -0.3); bathPanel(spotty ? '🟡 Ahh' : '🌲 Ahh', `<p>${pick(spotty ? SNOW_LINE : TREE_LINE)}</p>`);
+  if (spotty) for (let i = 1; i <= 10; i++) { spotty.material.opacity = i / 10; await bathWait(0.32); } else await bathWait(2.5); addHours(0.05); S.pee = 0;
   if (!roam || spot !== from) { bathSpot = null; await bathWalk([spot, from]); }
   bathEnd(bath.after);
 }
@@ -1114,7 +1121,7 @@ const breaks = makeBreaks({
   start(after) { bathStart(after); return true; }, end: () => bathEnd(bath?.after), panel: bathPanel, walk: bathWalk, wait: bathWait, here: here3, spot(v) { if (v !== undefined) bathSpot = v; return bathSpot; }, dark: (v) => { $('fade').style.opacity = v; },
   standing: (x, z, r) => world.standing(x, z, r), creekNear: () => !!creeks && creeks.nearest(P.x, P.z).dist < 13, splash(x, z) { water?.splash(x, z, 0.12); wetSound(0.12, 0); },
   sky: () => ({ rain: rainA, snow: snowA, night: ATM.uNight.value, temp: tempNow }), clock: () => clockText(S.hour), hours: (h) => addHours(h), gut: (k) => eat(k), stove: () => Gear.has(S, 'stove'),
-  pet: () => (S.dog && !S.dogOut ? { name: petWords(S.dog.kind).name, icon: petWords(S.dog.kind).icon } : null), dogFed: (lb) => dogFed(lb), wag: () => dog?.wagTail(4), wetTent: () => field.canDry(), dryTent: () => field.dryOut(), toast, note: (m) => trail.note(m), save
+  pet: () => (S.dog && !S.dogOut ? { name: petWords(S.dog.kind).name, icon: petWords(S.dog.kind).icon } : null), dogFed: (lb) => dogFed(lb), wag: () => dog?.wagTail(4), wetTent: () => field.canDry(), dryTent: () => field.dryOut(), dryTime: () => field.dryTime(), toast, note: (m) => trail.note(m), save
 });
 // tonight's low, the ukulele, the phone, wet tents and the rest of field.js
 const lowTonight = () => J.temperature(trail.date(), D.latAt(S.s), D.eleAt(S.s), 4, 0) + airNow() + (active?.sense?.cold || 0);
@@ -1129,7 +1136,7 @@ const field = makeField({
   stage,
   S: () => S, get scene() { return scene; }, get audio() { return audio; }, toast, save: () => save(), note: (m) => trail.note(m), abs: () => absHour(), hours: (h) => addHours(h), date: () => trail.date(), low: lowTonight,
   sky: () => ({ rain: rainA, snow: snowA, night: ATM.uNight.value, temp: tempNow, hour: S.hour, wind: Math.min(1, ATM.uWind?.value || 0) }), active: () => active, people: () => (mode === 'hike' || !active ? 0 : active.social?.count || 0), asleep: () => !!camp?.sleeping, resting: () => mode === 'camp' || mode === 'arrive' || !!townScene, inTown: () => !!townScene,
-  redraw: () => arrivePanel(), gut: (k) => eat(k), free: () => mode === 'hike' && started && !beastNow() && !watchNow() && !townWalk && !townScene && !fall && !rescue && !bath, deep: () => swimOn || wade.depth > 0.12, busy: () => !!bath,
+  airTent: () => breaks.lunch(true), redraw: () => arrivePanel(), gut: (k) => eat(k), free: () => mode === 'hike' && started && !beastNow() && !watchNow() && !townWalk && !townScene && !fall && !rescue && !bath, deep: () => swimOn || wade.depth > 0.12, busy: () => !!bath,
   start(after) { bathStart(after); return true; }, end: () => bathEnd(bath?.after), panel: bathPanel, here: here3, spot(v) { if (v !== undefined) bathSpot = v; return bathSpot; }, yaw: () => playerYaw ?? heading + Math.PI, tall: () => player?.height || 1.75
 });
 // somebody plays at the fire: softer from further away. Returns how long the tune lasts, 0 when it is out of earshot
@@ -1273,7 +1280,7 @@ $('arrive').addEventListener('click', (ev) => {
     if (act !== 'sleep') { camp.hours = 0.4; S.meals++; }
     show('hud', false); show('camp');
     $('camp').innerHTML = act === 'sleep' ? `<h2>A night at ${active.data.n}</h2><p id="campText">${active.wild ? inBed(active.kind, active.fireOk) : `${active.wild && !active.fireOk ? 'Boots off. Not a sound but the woods.' : 'Boots off. The fire crackles.'}`}</p><div class="choices"><button id="campGo">Go to sleep</button></div>`
-      : `<h2>Lunch at ${active.data.n}</h2><p id="campText">${S.food > 0 ? (!Food.noFlame(S) ? 'A hot lunch off the stove, tortillas and cold spring water.' : 'Cold-soaked noodles, peanut butter and cold spring water.') : 'Your food bag is empty. Water will have to do.'}</p><div class="choices"><button id="campGo">Shoulder the pack</button></div>`;
+      : `<h2>Lunch at ${active.data.n}</h2><p id="campText">${S.food > 0 ? (!Food.noFlame(S) && !Food.soaking(S) ? 'A hot lunch off the stove, tortillas and cold spring water.' : 'Cold-soaked noodles, peanut butter and cold spring water.') : 'Your food bag is empty. Water will have to do.'}</p><div class="choices"><button id="campGo">Shoulder the pack</button></div>`;
     if (act === 'sleep') wakeRow($('campGo').parentNode, { cfg, now: S.hour, rise: sunNow.rise, clock: clockText, real: S.mode !== 'peaceful', onset: (h) => { camp.hours = h; } });
     if (act === 'sleep') beforeBed();
     $('fade').style.opacity = 0;
@@ -1325,8 +1332,8 @@ const cookWet = () => Math.max(rainA, snowA * 0.6, (S.wet || 0) * 0.6) * (active
 function kitchen(msg) {
   const sh = active.data, cold = Food.noFlame(S, cookWet());
   active.lit = true;
-  $('arrive').innerHTML = `<h2>Cooking at ${sh.n}</h2><p>${clockText(S.hour)} · ⚡${Math.round(S.energy)}% · 🥪 ${S.food.toFixed(1)} lb of food${cold ? ` · ${cold}: cold-soaked tonight` : S.mode === 'peaceful' ? ' · 🔥 stove' : ` · 🔥 fuel ${S.gear.stove.v === 'wood' ? 'from the woods' : Math.ceil(S.fuel) + '%'}`}</p>${msg ? `<p>${msg}</p>` : ''}
-    <div class="choices">${Food.table(S, S.hour).map((q) => `<button data-act="k:${q.k}"${q.off ? ' disabled' : ''}>${q.label}</button>`).join('')}${S.dog && !S.dogOut ? `<button data-act="k:feeddog">${petWords(S.dog.kind).icon} Feed ${DOGS[S.dog.kind].name}</button><button data-act="k:petdog">🐾 Pet ${DOGS[S.dog.kind].name}</button>` : ''}<button data-act="back">⬅️ Back to ${active.wild ? 'camp' : 'the shelter'}</button></div>`;
+  $('arrive').innerHTML = `<h2>Cooking at ${sh.n}</h2><p>${clockText(S.hour)} · ⚡${Math.round(S.energy)}% · 🥪 ${S.food.toFixed(1)} lb of food${Food.soaking(S) ? ' · 🧊 cold soaking' : cold ? ` · ${cold}: cold-soaked tonight` : S.mode === 'peaceful' ? ' · 🔥 stove' : ` · 🔥 fuel ${S.gear.stove.v === 'wood' ? 'from the woods' : Math.ceil(S.fuel) + '%'}`}</p>${msg ? `<p>${msg}</p>` : ''}
+    <div class="choices">${Food.soakRow(S).map((q) => `<button data-act="k:${q.k}">${q.label}</button>`).join('')}${Food.table(S, S.hour).map((q) => `<button data-act="k:${q.k}"${q.off ? ' disabled' : ''}>${q.label}</button>`).join('')}${S.dog && !S.dogOut ? `<button data-act="k:feeddog">${petWords(S.dog.kind).icon} Feed ${DOGS[S.dog.kind].name}</button><button data-act="k:petdog">🐾 Pet ${DOGS[S.dog.kind].name}</button>` : ''}<button data-act="back">⬅️ Back to ${active.wild ? 'camp' : 'the shelter'}</button></div>`;
 }
 const dogFed = (lb) => { S.dogHunger = Math.max(0, (S.dogHunger || 0) - lb * 1.6); S.dogAsk = S.dogHunger + 0.7; };
 function cookItem(k, cooked = null) {
@@ -1335,8 +1342,9 @@ function cookItem(k, cooked = null) {
     if (k === 'feeddog') { if (S.food < lb && S.mode !== 'peaceful') return kitchen(`Not enough food left to feed ${nm}.`); if (S.mode !== 'peaceful') S.food -= lb; dogFed(lb); dog?.wagTail(4); addHours(0.1); return kitchen(W.cat ? `${nm} eats ${W.their} dinner, then sits and washes ${W.their} face.` : `${nm} wolfs down ${W.their} dinner and licks the bowl clean.`); }
     dog?.wagTail(5); return kitchen(W.cat ? `${nm} climbs into your lap and purrs. Best part of the day.` : `${nm} leans against your leg. Best part of the day.`);
   }
+  if (k === 'soak') { kitchen(Food.flipSoak(S)); return save(); }
   // something hot: light the stove yourself, once per meal time (or skip it)
-  const hotK = Food.foodOf(k)?.fuel && !Food.noFlame(S, cookWet()), slot = Math.floor(S.day) * 4 + Math.floor(S.hour / 6), sv = S.gear.stove?.v;
+  const hotK = Food.foodOf(k)?.fuel && !Food.soaking(S) && !Food.noFlame(S, cookWet()), slot = Math.floor(S.day) * 4 + Math.floor(S.hour / 6), sv = S.gear.stove?.v;
   if (hotK && sv !== 'wood' && !cooked && S.stoveAt !== slot && cfg.view === 'third' && !beastNow() && !spiritNow()) { S.stoveAt = slot; return void stoveGame(stage(), { kind: sv, wind: Math.min(1, ATM.uWind?.value || 0), cold: tempNow < 30, onDone: (g) => { mode = 'arrive'; show('arrive'); cookItem(k, g); } }).catch((e) => { console.warn('stove', e); if (bath) bathEnd(bath.after); }); }
   const m = Food.eatFood(S, k, { wet: cookWet(), temp: tempNow }); if (!m) return kitchen('Not enough food left in your bag for that.');
   if (cooked && !cooked.skip) { if (cooked.over && S.mode !== 'peaceful') S.water = Math.max(0, S.water - 0.2); S.energy = Math.max(0, Math.min(100, S.energy + (cooked.q === 1 ? 5 : (cooked.q - 1) * 8))); if (cooked.singed) { S.singed = (S.singed || 0) + 1; if (S.singed === 1) trail.note('Lit the stove. Lost some eyebrow.'); } }
