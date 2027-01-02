@@ -8,6 +8,7 @@ import { rng } from './util.js';
 const up = new THREE.Vector3(0, 1, 0);
 export function makeBridges({ scene, getS }) {
   const live = new Map();
+  { const half = { board: 0.51, foot: 0.75, susp: 0.62 }; D.addNarrow(D.META.bridges.filter((b) => half[b[2]]).map((b) => { const ov = b[2] === 'board' ? 0 : (b[1] - b[0]) * D.MI < 30 ? 8 : 2; return [b[0] * D.MI - ov, b[1] * D.MI + ov, half[b[2]]]; })); }
   function build(b) {
     const [m0, m1, kind, name] = b, s0 = m0 * D.MI, s1 = m1 * D.MI, K = new Kit(Math.round(m0 * 100)), R = rng(Math.round(m0 * 977)), G = new THREE.Group(), board = kind === 'board', step = board ? 1.6 : 2, pt = [];
     const ov = board ? 0 : s1 - s0 < 30 ? 8 : 2;                    // a short bridge reaches well past the mapped channel, which is never drawn to the metre
